@@ -185,7 +185,7 @@ class Reloj:
 
 def motor(entorno):
     est = json.loads((entorno["dir"] / "estado.json").read_text())
-    return est, ml.MotorLotes.desde_dict(est["motor"], papel.config_motor(entorno["cfg"]))
+    return est, papel.clase_motor(entorno["cfg"]).desde_dict(est["motor"], papel.config_motor(entorno["cfg"]))
 
 
 def cuentas_cuadran(entorno):
@@ -213,7 +213,7 @@ def test_arranque_exige_capital_en_spot(entorno):
     assert r.correr()["nuevo"]
     est = json.loads((entorno["dir"] / "estado.json").read_text())
     assert est["usdt_ajeno"] == pytest.approx(186.66 - CFG["capital"])
-    assert est["reglas"] == "lotes"
+    assert est["reglas"] == CFG["reglas"] == "lotes_ab"
     deps = pd.read_csv(entorno["dir"] / "depositos.csv")
     assert deps["lote"].tolist() == [0] and deps["monto"].iloc[0] == CFG["capital"]
     assert entorno["avisos"][-1][0] == "btc_real_inicio"
@@ -549,7 +549,7 @@ def test_migra_el_estado_v04_de_prod_sin_tocar_las_ordenes(entorno):
     r = reloj.correr()
     assert r is not None and not r["pausa"], entorno["avisos"][-3:]
     est, m = cuentas_cuadran(entorno)
-    assert est["reglas"] == "lotes" and Path(est["respaldo_v04"]).exists()
+    assert est["reglas"] == "lotes_ab" and Path(est["respaldo_v04"]).exists() and Path(est["respaldo_lotes"]).exists()
     assert json.loads((Path(est["respaldo_v04"]) / "estado.json").read_text()) == antes
     assert est["precio_inicio"] == pytest.approx(80877.24)
     assert m.bench_btc == mm._redondear(186.65 * 0.999 / (80877.24 * 1.0005))
@@ -570,3 +570,148 @@ def test_migra_el_estado_v04_de_prod_sin_tocar_las_ordenes(entorno):
         pd.read_csv(f)
     assert len(pd.read_csv(entorno["dir"] / "equity_v04.csv")) == len(pd.read_csv(PROD / "real" / "equity.csv"))
     assert "latente" in pd.read_csv(entorno["dir"] / "equity.csv")
+
+
+# --- dos grupos, A y B (`MotorAB`, desde el 09/11/2026) ----------------------------------
+LOTES = Path(__file__).parent / "datos" / "btc_rangos_lotes_20261110"
+
+
+def desde_prod_lotes(entorno, crash_desde=None, factor_crash=1.0):
+    """El estado real de prod del 10/11 03:01 (lotes, 3 slots abiertos de A con su venta en BingX)
+    contra un exchange con los saldos y las órdenes que BingX devolvió en ese momento. Las velas
+    se escalan para que la de las 03:00 cierre en 75.087, el precio de esa hora."""
+    shutil.copytree(LOTES / "real", entorno["dir"])
+    antes = json.loads((entorno["dir"] / "estado.json").read_text())
+    ex = entorno["ex"]
+    ex.usdt, ex.btc, ex.btc_lock = 1.73892737253001, 1.857e-06, 0.002361
+    for od in antes["ordenes"].values():
+        oid = int(od["order_id"])
+        ex.ordenes[oid] = {"orderId": oid, "clientOrderID": od["client_id"], "side": "SELL", "type": "LIMIT",
+                           "price": float(od["precio"]), "origQty": float(od["qty"]), "executedQty": 0.0,
+                           "cummulativeQuoteQty": 0.0, "fee": 0.0, "feeAsset": "", "status": "NEW"}
+    full = serie(semilla=11)
+    full.index = pd.date_range("2026-09-26 00:00", periods=len(full), freq="h")
+    k = int(np.searchsorted(full.index, pd.Timestamp("2026-11-10 03:00")))
+    full = full * (75_087.0 / float(full["close"].iloc[k]))
+    if crash_desde is not None:
+        full.loc[full.index >= crash_desde] *= factor_crash
+    return antes, full, Reloj(entorno, full, k)
+
+
+def compras_por_grupo_y_dia(entorno):
+    o = pd.read_csv(entorno["dir"] / "ordenes.csv", dtype={"client_id": str})
+    o = o[(o["motivo"] == "compra") & (o["ejecutado"] > 0)].copy()
+    o["grupo"] = o["slot"].map(lambda n: "A" if n <= 4 else "B")
+    o["dia"] = pd.to_datetime(o["ts"], format="ISO8601", utc=True).dt.floor("h").dt.strftime("%Y-%m-%d")
+    return o.groupby(["grupo", "dia"]).size()
+
+
+def test_migra_el_estado_de_lotes_de_prod_y_500_abren_el_grupo_b(entorno):
+    antes, full, reloj = desde_prod_lotes(entorno)
+    r = reloj.correr()                                   # la corrida de las 04:01: migra
+    assert r is not None and not r["pausa"], entorno["avisos"][-3:]
+    est, m = cuentas_cuadran(entorno)
+    assert est["reglas"] == "lotes_ab" and isinstance(m, ml.MotorAB) and len(m.slots) == 7
+    assert json.loads((Path(est["respaldo_lotes"]) / "estado.json").read_text()) == antes
+    # las 3 ventas siguen, con la misma cantidad (el TP se repone si cambió el R, como cualquier hora)
+    assert {k: od["qty"] for k, od in est["ordenes"].items()} == {k: od["qty"] for k, od in antes["ordenes"].items()}
+    assert set(pd.read_csv(entorno["dir"] / "ordenes.csv").iloc[len(pd.read_csv(LOTES / "real" / "ordenes.csv")):]
+               ["motivo"]) <= {"tp_reemplazo", "tp_colocada"}
+    for i in range(3):
+        assert m.slots[i].abierto and m.slots[i].qty == antes["motor"]["slots"][i]["qty"]
+    assert not any(m.tr[i] or m.esp[i] or m.slots[i].abierto for i in m.B)
+    assert m.dia_grupo == {"A": antes["motor"]["ultimo_dia_entrada"]}
+    assert "dos grupos" in entorno["avisos"][0][2]["mensaje_md"]
+
+    reloj.avanzar()
+    entorno["ex"].usdt += 500.0                          # el usuario deposita los 500
+    reloj.correr()
+    est, m = cuentas_cuadran(entorno)
+    assert [round(sum(x["usdt"] for x in m.tr[i]), 6) for i in m.B] == [round(500 / 3, 6)] * 3
+    assert all(x["lote"] == 1 for i in m.B for x in m.tr[i]) and m.st["grupos"] == 1
+    assert all(m.slots[i].abierto for i in range(3))     # A sigue igual, con sus ventas
+    deps = pd.read_csv(entorno["dir"] / "depositos.csv")
+    assert deps["lote"].tolist() == [1] and deps["monto"].iloc[0] == 500.0
+    ops = [a for a in entorno["avisos"] if a[0] == "btc_real_operaciones"]
+    assert "abre el grupo B" in ops[-1][2]["mensaje_md"]
+
+    for _ in range(24 * 6):
+        reloj.avanzar()
+        r = reloj.correr()
+        assert r is not None and not r["pausa"], entorno["avisos"][-3:]
+        cuentas_cuadran(entorno)
+    clientes = [o["clientOrderID"] for o in entorno["ex"].ordenes.values()]
+    assert any(c.startswith(("BRB5", "BRB6", "BRB7")) for c in clientes), "B compra"
+    assert any(c.startswith(("BRS5", "BRS6", "BRS7")) for c in clientes), "y deja su venta al TP"
+    assert (compras_por_grupo_y_dia(entorno) <= 1).all(), "1 compra por día por grupo"
+    for f in entorno["dir"].glob("*.csv"):               # los CSV siguen legibles enteros
+        pd.read_csv(f)
+    assert not any(a[1] == "CRITICAL" for a in entorno["avisos"])
+
+
+def test_b_libre_cubre_a_los_atrapados_de_a(entorno):
+    """Los 500 abren B y enseguida BTC cae 15 %: A se atrapa (−10 % de su entrada) y cada slot de B
+    que sigue libre lo cubre. Su venta se cancela, su BTC pasa a holding y el dinero de B pasa a A."""
+    _, full, reloj = desde_prod_lotes(entorno, crash_desde=pd.Timestamp("2026-11-10 06:00"), factor_crash=0.85)
+    reloj.correr()
+    reloj.avanzar()
+    entorno["ex"].usdt += 500.0
+    reloj.correr()
+    _, m0 = motor(entorno)
+    hold0 = m0.holding_btc
+    for _ in range(6):
+        reloj.avanzar()
+        reloj.correr()
+        cuentas_cuadran(entorno)
+    est, m = cuentas_cuadran(entorno)
+    assert m.st["reemplazos_grupo"] >= 2, m.st
+    ordenes = pd.read_csv(entorno["dir"] / "ordenes.csv")
+    canceladas = ordenes[ordenes["motivo"] == "reemplazo_atrapado"]["slot"].tolist()
+    assert len(canceladas) == m.st["reemplazos_grupo"] and set(canceladas) <= {1, 2, 3}
+    qty_a = {i + 1: m0.slots[i].qty for i in range(3)}
+    assert m.holding_btc == pytest.approx(hold0 + sum(qty_a[k] for k in canceladas), abs=2e-6)
+    # el dinero de B que cubrió está ahora en el slot de A, con su lote
+    assert any(x["lote"] == 1 for k in canceladas for x in m.tr[k - 1] + m.esp[k - 1]) or \
+        any(m.slots[k - 1].abierto for k in canceladas)
+    txt = "\n".join(a[2]["mensaje_md"] for a in entorno["avisos"] if a[0] == "btc_real_operaciones")
+    assert "El grupo B cubre" in txt
+    assert not any(a[1] == "CRITICAL" for a in entorno["avisos"])
+
+
+def test_con_a_y_b_atrapados_el_deposito_manda_a_holding_al_grupo_mas_barato(entorno):
+    """90 abren B (30 por slot); B compra; BTC cae 25 % y se atrapan A y B; llegan 20, que no cubren
+    a nadie: B, el grupo más barato, pasa a holding (sus ventas se cancelan) y recibe los 20."""
+    _, full, reloj = desde_prod_lotes(entorno)
+    reloj.correr()
+    reloj.avanzar()
+    entorno["ex"].usdt += 90.0
+    reloj.correr()
+    for _ in range(24 * 6):                               # hasta que B tenga al menos un slot comprado
+        reloj.avanzar()
+        reloj.correr()
+        _, m = motor(entorno)
+        if any(m.slots[i].abierto for i in m.B) and all(m.slots[i].abierto for i in range(3)):
+            break
+    assert any(m.slots[i].abierto for i in m.B) and all(m.slots[i].abierto for i in range(3))
+    k = reloj.k
+    reloj.full.loc[reloj.full.index > reloj.full.index[k]] *= 0.75
+    for _ in range(2):
+        reloj.avanzar()
+        reloj.correr()
+    _, m = motor(entorno)
+    assert m._atrapado_grupo(m.A) and m._atrapado_grupo(m.B), m.atrapado
+    b_abiertos = [i for i in m.B if m.slots[i].abierto]
+    hold0, qty_b = m.holding_btc, sum(m.slots[i].qty for i in b_abiertos)
+    reloj.avanzar()
+    entorno["ex"].usdt += 20.0
+    reloj.correr()
+    est, m = cuentas_cuadran(entorno)
+    assert m.st["grupo_a_holding"] == 1 and all(m.atrapado[i] for i in range(3))
+    assert not any(m.slots[i].abierto for i in b_abiertos)
+    assert m.holding_btc == pytest.approx(hold0 + qty_b, abs=2e-6)
+    canceladas = pd.read_csv(entorno["dir"] / "ordenes.csv").query("motivo == 'reemplazo_atrapado'")["slot"]
+    assert sorted(canceladas) == [i + 1 for i in b_abiertos]
+    assert any(x["lote"] == 2 for i in m.B for x in m.tr[i] + m.esp[i]), "B recibe los 20"
+    txt = "\n".join(a[2]["mensaje_md"] for a in entorno["avisos"] if a[0] == "btc_real_operaciones")
+    assert "el grupo más barato" in txt
+    assert not any(a[1] == "CRITICAL" for a in entorno["avisos"])

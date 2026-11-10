@@ -418,6 +418,254 @@ class MotorLotes(mm.Motor):
         return m
 
 
+class MotorAB(MotorLotes):
+    """Lotes con dos grupos, A y B ("gr3", elegido por el usuario el 09/11/2026; simulación en
+    `scripts/btc_rangos_lotes_sim.py`: empata con `MotorLotes`, −1,12 % de BTC contra el DCA).
+
+    A son los slots 0-2 con el 4.º (3) y funciona como `MotorLotes`. B son los slots 4-6.
+    - Depósito: primero reemplaza a cada atrapado que cubre por sí solo, de A o de B. Con el resto:
+      si quedan atrapados sin cubrir y A y B están los dos atrapados, el grupo más barato (la suma
+      del costo de sus atrapados) pasa a holding sin importar el monto y recibe el resto; si no
+      están los dos, el resto va al 4.º slot. Sin atrapados: con A entero libre, en tercios a A;
+      con algún slot de A abierto, en tercios a B (lo abre si estaba vacío); con B también ocupado,
+      al grupo con menos slots abiertos (empate: A).
+    - Un slot de B libre cuyo USDT cubre a un atrapado de A lo reemplaza (`chequear_cuarto`).
+    - B: 3 ciclos por lote; el 90 % de la ganancia queda en el slot y el 10 % va a holding. Cuando
+      el slot se queda sin tramos de lote, su ganancia acumulada va a A con la ruta de `asignar`.
+    - 1 compra por día por grupo (A con el 4.º es un grupo); entre los libres de un grupo entra el
+      que lleva más tiempo esperando.
+    - En el corte del día 3, `reemplazos_deposito` incluye los del grupo más barato y
+      `reemplazos_4` los que cubre B: las columnas de `mensual.csv` no cambian."""
+
+    A = [0, 1, 2]
+    B = [4, 5, 6]
+    N = 7
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.libre_desde: List[Optional[pd.Timestamp]] = []
+        self.dia_grupo: Dict[str, str] = {}
+        self.max_atrapados = 0
+        self.st.update({"reemplazos_grupo": 0, "reemplazos_grupo_barato": 0, "grupo_a_holding": 0, "grupos": 0,
+                        "ventas_grupos": 0})
+        self._ampliar()
+
+    def _ampliar(self):
+        while len(self.slots) < self.N:
+            self.slots.append(mm.Slot(nominal=0.0))
+        for lst in (self.tr, self.esp):
+            while len(lst) < self.N:
+                lst.append([])
+        self.atrapado = list(self.atrapado) + [False] * (self.N - len(self.atrapado))
+        self.libre_desde = list(self.libre_desde) + [None] * (self.N - len(self.libre_desde))
+
+    @staticmethod
+    def grupo_de(i: int) -> str:
+        return "A" if i < N_SLOTS else "B"
+
+    def _grupo_terminado(self, g) -> bool:
+        return all(not self.slots[i].abierto and not self.tr[i] and not self.esp[i] for i in g)
+
+    def _atrapado_grupo(self, g) -> bool:
+        return any(self.atrapado[i] for i in g)
+
+    def _atrapados(self):
+        return sorted((i for i in self.A + self.B if self.atrapado[i]), key=lambda i: self.slots[i].costo)
+
+    def _repartir(self, g: list, tramo: dict):
+        if g == self.A:
+            self._tercios(tramo)
+            return
+        for i in g:
+            self._add(i, {**tramo, "usdt": tramo["usdt"] / 3})
+
+    def asignar(self, usdt: float, lote: int, t: pd.Timestamp, precio: float, t0: pd.Timestamp, p0: float):
+        resto = usdt
+        for i in self._atrapados():
+            costo = self.slots[i].costo
+            if resto + 1e-9 >= costo:
+                self._reemplazar(i, [{"lote": lote, "usdt": costo, "ciclos": 0, "t0": t0, "p0": p0}], t, precio,
+                                 "deposito")
+                resto -= costo
+        if resto <= 1e-9:
+            return
+        tramo = {"lote": lote, "usdt": resto, "ciclos": 0, "t0": t0, "p0": p0}
+        if self._atrapados():
+            if self._atrapado_grupo(self.A) and self._atrapado_grupo(self.B):
+                g = min((self.A, self.B), key=lambda g: sum(self.slots[i].costo for i in g if self.atrapado[i]))
+                for i in g:
+                    if self.atrapado[i]:
+                        self._reemplazar(i, [], t, precio, "grupo_barato")
+                self.st["grupo_a_holding"] += 1
+                self._repartir(g, tramo)
+            else:
+                self._add(3, tramo)
+            return
+        if not any(self.slots[k].abierto for k in self.A):
+            self._tercios(tramo)
+        elif self._grupo_terminado(self.B):
+            for i in self.B:
+                self.libre_desde[i] = t
+            self._repartir(self.B, tramo)
+            self.st["grupos"] += 1
+        else:
+            g = min((self.A, self.B), key=lambda g: (sum(self.slots[i].abierto for i in g), g[0]))
+            self._repartir(g, tramo)
+
+    def chequear_cuarto(self, t: pd.Timestamp, precio: float):
+        super().chequear_cuarto(t, precio)
+        for i in sorted((k for k in self.A if self.atrapado[k]), key=lambda k: self.slots[k].costo):
+            costo = self.slots[i].costo
+            j = next((j for j in self.B if not self.slots[j].abierto
+                      and sum(x["usdt"] for x in self.tr[j]) + 1e-9 >= costo), None)
+            if j is None:
+                continue
+            tramos, self.tr[j] = self.tr[j], []
+            self._sync(j)
+            self._reemplazar(i, tramos, t, precio, "grupo")
+
+    def reemplazaria(self, usdt: float = 0.0) -> List[int]:
+        raise NotImplementedError("MotorAB: simular el paso sobre una copia (ver `reemplazados_por`)")
+
+    def _reemplazar(self, i: int, nuevos: list, t: pd.Timestamp, precio: float, via: str):
+        super()._reemplazar(i, nuevos, t, precio, via)
+        self.libre_desde[i] = t
+
+    def marcar_atrapados(self, t_cierre: pd.Timestamp, c: float):
+        for i in self.A + self.B:
+            s = self.slots[i]
+            if s.abierto and not self.atrapado[i] and (
+                    c <= s.entrada * (1 - self.caida) or t_cierre - s.desde >= pd.Timedelta(days=self.dias)):
+                self.atrapado[i] = True
+                self.st["n_atrapadas"] += 1
+        self.max_atrapados = max(self.max_atrapados, sum(self.atrapado))
+
+    def entrar_con_fill(self, i: int, t: pd.Timestamp, costo: float, qty: float, fill: float):
+        super().entrar_con_fill(i, t, costo, qty, fill)
+        self.dia_grupo[self.grupo_de(i)] = t.strftime("%Y-%m-%d")
+
+    def _senales(self, t_sig: pd.Timestamp, c: float, senal: bool):
+        self.pendientes = []
+        if not senal:
+            return
+        dia = (t_sig + pd.Timedelta(hours=1)).strftime("%Y-%m-%d")
+        mejor: Dict[str, int] = {}
+        espera = lambda i: (self.libre_desde[i] or pd.Timestamp.min, i)
+        for i, s in enumerate(self.slots):
+            g = self.grupo_de(i)
+            if s.abierto or s.nominal < self.cfg.min_orden or self.dia_grupo.get(g) == dia:
+                continue
+            if g not in mejor or espera(i) < espera(mejor[g]):
+                mejor[g] = i
+        self.pendientes = sorted(mejor.values())
+
+    def cerrar_con_fill(self, i: int, t: pd.Timestamp, neto: float, precio: float, motivo: str):
+        self.libre_desde[i] = t
+        if i < N_SLOTS:
+            return super().cerrar_con_fill(i, t, neto, precio, motivo)
+        s = self.slots[i]
+        ganancia = neto - s.costo
+        base = sum(x["usdt"] for x in self.tr[i])
+        quedan = []
+        for x in self.tr[i]:
+            if ganancia < 0:
+                x["usdt"] += ganancia * x["usdt"] / base
+            if x["lote"] == PERM:
+                quedan.append(x)
+                continue
+            x["ciclos"] += 1
+            if x["ciclos"] >= self.max_ciclos:
+                self.pend_holding += x["usdt"]
+                self.st["usdt_sale_ciclos"] += x["usdt"]
+                self.dias_4_ciclos.append((t - x["t0"]).total_seconds() / 86400)
+            else:
+                quedan.append(x)
+        self.operaciones.append({"slot": i + 1, "entrada_t": s.desde, "salida_t": t, "entrada": s.entrada,
+                                 "salida": precio, "qty": s.qty, "costo": s.costo, "neto": neto,
+                                 "ganancia": ganancia, "motivo": motivo})
+        self.st["realizado"] += ganancia
+        self.st["ventas"] += 1
+        self.st["ventas_grupos"] += 1
+        s.abierto, s.qty, s.costo, s.armado = False, 0.0, 0.0, False
+        self.atrapado[i] = False
+        self.tr[i], espera = quedan, self.esp[i]
+        self.esp[i] = []
+        for x in espera:
+            self._add(i, x)
+        if ganancia > 0:
+            reinv = ganancia * REINV
+            self.reserva += ganancia - reinv
+            self._add(i, {"lote": PERM, "usdt": reinv, "ciclos": 0, "t0": t, "p0": precio})
+        if not any(x["lote"] != PERM for x in self.tr[i]):  # el lote terminó: la ganancia va a A
+            perm, self.tr[i] = self.tr[i], []
+            for x in perm:
+                MotorLotes.asignar(self, x["usdt"], PERM, t, precio, t, precio)
+        self._sync(i)
+
+    def venta_parcial(self, i: int, t: pd.Timestamp, neto: float, qty: float, precio: float, motivo: str):
+        if i < N_SLOTS:
+            return super().venta_parcial(i, t, neto, qty, precio, motivo)
+        s = self.slots[i]
+        frac = min(qty / s.qty, 1.0) if s.qty > 0 else 1.0
+        costo_parte = s.costo * frac
+        ganancia = neto - costo_parte
+        self.operaciones.append({"slot": i + 1, "entrada_t": s.desde, "salida_t": t, "entrada": s.entrada,
+                                 "salida": precio, "qty": qty, "costo": costo_parte, "neto": neto,
+                                 "ganancia": ganancia, "motivo": motivo})
+        self.st["realizado"] += ganancia
+        s.qty = max(s.qty - qty, 0.0)
+        s.costo -= costo_parte
+        if ganancia > 0:  # la ganancia de B se queda en su slot (espera a que cierre)
+            reinv = ganancia * REINV
+            self.reserva += ganancia - reinv
+            self._add(i, {"lote": PERM, "usdt": reinv, "ciclos": 0, "t0": t, "p0": precio})
+
+    def caja(self) -> float:
+        return (sum(x["usdt"] for i, s in enumerate(self.slots) if not s.abierto for x in self.tr[i])
+                + sum(x["usdt"] for e in self.esp for x in e) + self.pend_holding + self.reserva
+                + sum(r[0] for r in self.reserva_filtro))
+
+    def corte_mensual(self, t: pd.Timestamp, precio: float) -> Dict:
+        st = self.st
+        guardado = st["reemplazos_deposito"], st["reemplazos_4"]
+        st["reemplazos_deposito"] += st["reemplazos_grupo_barato"]
+        st["reemplazos_4"] += st["reemplazos_grupo"]
+        try:
+            return super().corte_mensual(t, precio)
+        finally:
+            st["reemplazos_deposito"], st["reemplazos_4"] = guardado
+
+    def a_dict(self) -> Dict:
+        d = super().a_dict()
+        d.update(_a_json({"libre_desde": self.libre_desde, "dia_grupo": self.dia_grupo,
+                          "max_atrapados": self.max_atrapados}))
+        return d
+
+    @classmethod
+    def desde_dict(cls, d: Dict, cfg: mm.Config) -> "MotorAB":
+        """También lee un estado de `MotorLotes` (4 slots): es la migración. A queda como estaba,
+        con su compra del día, y B vacío."""
+        m = super().desde_dict(d, cfg)
+        m.libre_desde = [pd.Timestamp(x) if x else None for x in d.get("libre_desde", [])]
+        m._ampliar()
+        m.dia_grupo = dict(d.get("dia_grupo") or {})
+        if "A" not in m.dia_grupo and m.ultimo_dia_entrada:
+            m.dia_grupo["A"] = m.ultimo_dia_entrada
+        m.max_atrapados = int(d.get("max_atrapados", 0))
+        for k in ("reemplazos_grupo", "reemplazos_grupo_barato", "grupo_a_holding", "grupos", "ventas_grupos"):
+            m.st.setdefault(k, 0)
+        return m
+
+
+def reemplazados_por(m: MotorLotes, paso: Callable[[MotorLotes], None]) -> List[int]:
+    """Los atrapados que `paso` reemplazaría, corriéndolo sobre una copia del motor. El real cancela
+    antes sus ventas al TP: el BTC tiene que estar libre para pasar a holding."""
+    import copy
+    copia = copy.deepcopy(m)
+    paso(copia)
+    return [i for i in range(len(m.slots)) if m.atrapado[i] and not copia.atrapado[i]]
+
+
 def _a_json(x):
     if isinstance(x, pd.Timestamp):
         return x.isoformat()

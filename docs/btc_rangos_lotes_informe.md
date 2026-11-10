@@ -124,3 +124,23 @@ Los criterios se fijaron antes de correr:
 4. **Ni el momento de entrar ni el filtro de tendencia mueven el resultado** más allá de ±1 %. Lo mismo dieron las compras semanales y el Modo Acumulación.
 5. **Si algún día se cambia la regla del real**, el candidato es 1 ciclo por lote, sin filtro. Cambiarla exige archivar `archivos/btc_rangos/real/` y reiniciar los hitos.
 6. **El 02/11 el usuario eligió 3 ciclos.** Su motivo es operativo: no depende de depositar el día 3. En BTC da casi lo mismo que la regla v0.4 en todo el período y peor en 2024-2026.
+
+## Grupos de slots (09/11/2026)
+
+El usuario tenía los 3 slots abiertos a ~−7 % sin atrapar y quería depositar 500. Con los lotes de 3 ciclos (`b3`), ese depósito espera detrás de los slots abiertos. Se probaron cinco reglas para que el dinero no espere, cada una fijada antes de correrla (el detalle está en el docstring de `scripts/btc_rangos_lotes_sim.py`, `--variantes b3,gp3,gpi3,gc3,gr3,grinf`). Es la misma grilla de 200 calendarios, y el criterio fue que le ganara a `b3` en el mismo calendario, en 2021-2023 y en 2024-2026.
+
+| Variante | Regla | BTC contra el DCA | Contra `b3` (pareado) | USDT quieto | Decide |
+|---|---|---|---|---|---|
+| `b3` | lotes de 3 ciclos | −1,20 % | — | 25 % | — |
+| `gp3` | un grupo nuevo por depósito, con 1 compra por día compartida | −1,82 % | −0,55 pp | 54 % | no |
+| `gpi3` | lo mismo, con 1 compra por día por grupo | −1,86 % | −0,62 pp | 40 % | no |
+| `gc3` | cascada A → B → C…, sin reemplazar atrapados | −2,91 % | −1,67 pp | 8 % | no (hasta 98 atrapados a la vez) |
+| **`gr3`** | **A + B como máximo, con reemplazo; con los dos atrapados, el grupo más barato pasa a holding** | **−1,12 %** | **+0,11 pp** (−0,04 / +0,09) | 21 % | empata; **elegida por el usuario** |
+| `grinf` | `gr3` sin límite de ciclos (el capital crece con la ganancia) | −9,15 % | −7,95 pp | 9 % | no |
+
+Lo que dejó el día:
+1. **Cuanto más dinero pasa por compra → TP, peor contra el DCA.** La cascada hace 3.216 operaciones contra 538 y queda última. Cada venta al TP convierte BTC en USDT por ~1,5 %, y recomprar con BTC en suba da menos BTC.
+2. **El límite de 3 ciclos protege el BTC.** Sin él (`grinf`), el bot llega a tener el 64 % de lo depositado y los slots crecen hasta 6.638 USDT. Los atrapados suman 19.429, que los depósitos no cubren.
+3. **El capital que opera no crece con `gr3` ni con `b3`.** Se queda en ~300-900 USDT, más o menos los depósitos de 1-2 meses. La ganancia reinvertida se va a holding con los atrapados.
+4. **Lo que hace el bot solo** (`gr3`, 200 + 500/mes, 4 años, tres ventanas): realiza +1.212 a +1.616 USDT y pierde 937 a 1.506 en atrapados. El neto queda entre −207 y +234 USDT. Arrancando con 200 y sin depósitos, en 4 años llega a ~590, contra ~886 de comprar BTC y guardarlo.
+5. **`gr3` en el real usa la misma clase que la simulación** (`MotorAB`): las 1.500 corridas dan idénticas.

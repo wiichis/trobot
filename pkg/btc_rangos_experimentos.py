@@ -33,7 +33,7 @@ EXPERIMENTOS = {
     "exp_v04": {"nombre": "Regla v0.4 (cierre el día 3)", "config": PKG / "btc_rangos_exp_v04.json"},
 }
 # las cuatro carpetas que se comparan, en el orden de la tabla
-FILAS = (("real", "Real · lotes de 3 ciclos"), ("papel", "Sombra · lotes de 3 ciclos"),
+FILAS = (("real", "Real · lotes de 3 ciclos, A y B"), ("papel", "Sombra · lotes de 3 ciclos, A y B"),
          ("exp_b1", EXPERIMENTOS["exp_b1"]["nombre"]), ("exp_v04", EXPERIMENTOS["exp_v04"]["nombre"]))
 COMISION, SLIPPAGE = 0.001, 0.0005
 

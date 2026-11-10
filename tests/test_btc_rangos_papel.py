@@ -156,20 +156,25 @@ def test_modo_real_se_rechaza(entorno):
     assert not (entorno["dir"] / "estado.json").exists()
 
 
-def test_estado_ida_y_vuelta_por_json():
-    m = br.motor_nuevo(CFG)
+@pytest.mark.parametrize("reglas", ["lotes", "lotes_ab"])
+def test_estado_ida_y_vuelta_por_json(reglas):
+    cfg = dict(CFG, reglas=reglas)
+    m = br.motor_nuevo(cfg)
     m.depositar(300.0, 0, pd.Timestamp("2024-01-05 00:00"), 40_000.0)
     m.slots[1].abierto, m.slots[1].desde, m.slots[1].qty, m.slots[1].costo = True, pd.Timestamp("2024-01-05 03:00"), 0.001, 99.0
     m.atrapado[1], m.ciclo, m.pendientes, m.rango, m.reserva = True, "2024-01", [2], float("nan"), 0.4
     m.corte_mensual(pd.Timestamp("2024-01-03"), 39_000.0)
     d = json.loads(json.dumps(m.a_dict()))
-    m2 = ml.MotorLotes.desde_dict(d, m.cfg)
+    m2 = br.clase_motor(cfg).desde_dict(d, m.cfg)
+    assert type(m2) is type(m)
     assert m2.slots[1].desde == pd.Timestamp("2024-01-05 03:00") and m2.slots[1].abierto
     assert m2.tr[0][0]["t0"] == pd.Timestamp("2024-01-05 00:00") and m2.tr[0][0]["usdt"] == pytest.approx(100.0)
-    assert m2.atrapado == [False, True, False, False] and m2.pendientes == [2] and m2.ciclo == "2024-01"
+    assert m2.atrapado == [False, True] + [False] * (len(m.slots) - 2) and m2.pendientes == [2] and m2.ciclo == "2024-01"
     assert m2.max_ciclos == 3 and m2.caida == 0.10 and m2.dias == 30
     assert m2.corte_previo == m.corte_previo and m2.st == m.st and m2.reserva == 0.4
     assert m2.usdt_bot() == pytest.approx(m.usdt_bot()) and np.isnan(m2.rango)
+    if reglas == "lotes_ab":
+        assert len(m2.slots) == 7 and m2.libre_desde == m.libre_desde and m2.dia_grupo == m.dia_grupo
 
 
 def test_mensaje_de_inicio_sin_guiones_bajos(entorno):
@@ -194,9 +199,10 @@ def test_migra_el_estado_v04_de_prod(entorno):
     r = br.run_btc_rangos(t, fuente(entorno, full, t))
     assert r is not None and not r["nuevo"]
     est = json.loads((entorno["dir"] / "estado.json").read_text())
-    assert est["reglas"] == "lotes" and est["combo"]["dia_cierre"] == 3 and Path(est["respaldo_v04"]).exists()
+    assert est["reglas"] == "lotes_ab" and est["combo"]["dia_cierre"] == 3 and Path(est["respaldo_v04"]).exists()
     assert json.loads((Path(est["respaldo_v04"]) / "estado.json").read_text()) == antes
-    m = ml.MotorLotes.desde_dict(est["motor"], br.config_motor(entorno["cfg"]))
+    assert Path(est["respaldo_lotes"]).exists()   # v0.4 → lotes → dos grupos, en la misma corrida
+    m = br.clase_motor(entorno["cfg"]).desde_dict(est["motor"], br.config_motor(entorno["cfg"]))
     viejos = antes["motor"]["slots"]
     for i in range(3):
         assert m.slots[i].abierto == viejos[i]["abierto"] and m.slots[i].qty == viejos[i]["qty"]
@@ -208,3 +214,31 @@ def test_migra_el_estado_v04_de_prod(entorno):
     for f in entorno["dir"].glob("*.csv"):  # cada CSV se puede leer entero
         pd.read_csv(f)
     assert "latente" in pd.read_csv(entorno["dir"] / "equity.csv")
+
+
+def test_migra_el_estado_de_lotes_de_prod_y_el_deposito_del_real_abre_b(entorno):
+    """La sombra en prod del 10/11 03:01 (lotes, 3 slots abiertos): se migra a dos grupos con
+    respaldo, A queda igual y los 500 que anota el real abren B en la misma vela."""
+    lotes = Path(__file__).parent / "datos" / "btc_rangos_lotes_20261110"
+    shutil.copytree(lotes / "papel", entorno["dir"])
+    antes = json.loads((entorno["dir"] / "estado.json").read_text())
+    full = serie(semilla=11)
+    full.index = pd.date_range("2026-09-26 00:00", periods=len(full), freq="h")
+    full = full * (75_087.0 / float(full["close"].loc["2026-11-10 03:00"]))
+    t = pd.Timestamp("2026-11-10 04:01", tz="UTC")
+    assert br.run_btc_rangos(t, fuente(entorno, full, t)) is not None
+    est = json.loads((entorno["dir"] / "estado.json").read_text())
+    assert est["reglas"] == "lotes_ab" and Path(est["respaldo_lotes"]).exists()
+    assert json.loads((Path(est["respaldo_lotes"]) / "estado.json").read_text()) == antes
+    m = br.clase_motor(entorno["cfg"]).desde_dict(est["motor"], br.config_motor(entorno["cfg"]))
+    for i in range(3):
+        assert m.slots[i].abierto and m.slots[i].qty == antes["motor"]["slots"][i]["qty"]
+    depositar(entorno, "2026-11-10 04:00", 1, 500.0)
+    t = pd.Timestamp("2026-11-10 05:01", tz="UTC")
+    assert br.run_btc_rangos(t, fuente(entorno, full, t)) is not None
+    est = json.loads((entorno["dir"] / "estado.json").read_text())
+    m = br.clase_motor(entorno["cfg"]).desde_dict(est["motor"], br.config_motor(entorno["cfg"]))
+    en_b = sum(x["usdt"] for i in m.B for x in m.tr[i] + m.esp[i]) + sum(m.slots[i].costo for i in m.B if m.slots[i].abierto)
+    assert m.st["grupos"] == 1 and en_b == pytest.approx(500.0, abs=0.01) and est["lotes_aplicados"] == [1]
+    for f in entorno["dir"].glob("*.csv"):
+        pd.read_csv(f)

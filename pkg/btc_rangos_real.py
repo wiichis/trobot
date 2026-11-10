@@ -24,6 +24,12 @@ Cómo ejecuta las reglas del motor en el mundo real, en el orden de la vela del 
 - **Compras**: la señal se calcula al cierre de la vela; el job corre al minuto :01 y compra a
   mercado (`quoteOrderQty` = USDT del slot). Es la "apertura de la vela siguiente" del backtest.
 - **Día 3 (00:00 UTC)**: sólo un corte contable en `mensual.csv`. No opera.
+- **Dos grupos (desde el 09/11/2026, `"reglas": "lotes_ab"`, `MotorAB`)**: A son los slots 1-3 con
+  el 4.º y B los slots 5-7 (en los avisos, A1-A3, 4.º y B1-B3). Un depósito que llega con algún
+  slot de A abierto abre B; un slot libre de B cubre a un atrapado de A; con A y B atrapados, el
+  depósito manda a holding al grupo más barato. 1 compra por día por grupo. El estado de lotes se
+  migra solo, con respaldo en `archivos/btc_rangos/real_lotes_<fecha>/`. Antes de cada reemplazo
+  se corre el paso sobre una copia del motor para saber qué ventas al TP cancelar.
 
 La fuente de verdad es el exchange (lección del bot de 5 min): los fills salen del estado de la
 orden (`executedQty`, `cummulativeQuoteQty`, `fee`, `feeAsset`), nunca de lo que el bot infiere.
@@ -329,9 +335,10 @@ class Corrida:
         monto = round(min(diferencia, tope), 2)
         self.estado["usdt_ajeno"] = float(self.estado.get("usdt_ajeno", 0.0)) + (diferencia - monto)
         precio = self.cli.precio(self.symbol)
-        self._liberar_atrapados(self.m.reemplazaria(monto))
-        antes = {i: self.m.slots[i].costo for i in range(3) if self.m.atrapado[i]}
         lote = self.m.sig_lote
+        self._liberar_atrapados(ml.reemplazados_por(self.m, lambda c: c.depositar(monto, lote, t_ejec, precio)))
+        antes = [i for i in range(len(self.m.slots)) if self.m.atrapado[i]]
+        st0 = dict(self.m.st)
         self.m.sig_lote += 1
         self.m.depositar(monto, lote, t_ejec, precio)
         reemplazados = [i + 1 for i in antes if not self.m.atrapado[i]]
@@ -339,20 +346,24 @@ class Corrida:
                                    "excedente": diferencia - monto, "precio": precio,
                                    "reemplaza": " ".join(map(str, reemplazados))})
         self.eventos.append({"tipo": "deposito", "monto": monto, "lote": lote, "reemplaza": reemplazados,
-                             "ajeno": diferencia - monto})
+                             "ajeno": diferencia - monto,
+                             "abre_b": self.m.st.get("grupos", 0) > st0.get("grupos", 0),
+                             "grupo_barato": self.m.st.get("grupo_a_holding", 0) > st0.get("grupo_a_holding", 0)})
         self.guardar()
 
     def chequear_cuarto(self, t_ejec: pd.Timestamp) -> None:
-        a_reemplazar = self.m.reemplazaria(0.0)
+        a_reemplazar = ml.reemplazados_por(self.m, lambda c: c.chequear_cuarto(t_ejec, float("nan")))
         precio = float("nan")
         if a_reemplazar:
             self._liberar_atrapados(a_reemplazar)
             precio = self.cli.precio(self.symbol)
-        antes = [i for i in range(3) if self.m.atrapado[i]]
+        antes = [i for i in range(len(self.m.slots)) if self.m.atrapado[i]]
+        st0 = dict(self.m.st)
         self.m.chequear_cuarto(t_ejec, precio)
         reemplazados = [i + 1 for i in antes if not self.m.atrapado[i] and not self.m.slots[i].abierto]
         if reemplazados:
-            self.eventos.append({"tipo": "reemplazo_4", "reemplaza": reemplazados})
+            via = "B" if self.m.st.get("reemplazos_grupo", 0) > st0.get("reemplazos_grupo", 0) else "4"
+            self.eventos.append({"tipo": "reemplazo_4", "reemplaza": reemplazados, "via": via})
         self.guardar()
 
     def _comprar(self, usdt: float, client_id: str, slot: int, motivo: str) -> Orden:
@@ -427,7 +438,7 @@ class Corrida:
 
 
 # --- mensajes -------------------------------------------------------------------------
-_n, _signo = papel._n, papel._signo
+_n, _signo, _slot = papel._n, papel._signo, papel.nombre_slot
 MARCA = "*Dinero real.*"
 
 
@@ -435,24 +446,29 @@ def mensaje_operaciones_md(eventos: List[Dict]) -> str:
     lineas = [MARCA, ""]
     for e in eventos:
         if e["tipo"] == "compra":
-            lineas.append(f"🟢 *Compra* slot {e['slot']} · {_n(e['qty'], 6)} BTC a {_n(e['precio'], 0)} "
+            lineas.append(f"🟢 *Compra* slot {_slot(e['slot'])} · {_n(e['qty'], 6)} BTC a {_n(e['precio'], 0)} "
                           f"({_n(e['usdt'])} USDT) · orden de venta en {_n(e['objetivo'], 0)}")
         elif e["tipo"] == "venta":
-            lineas.append(f"🔴 *Venta* slot {e['slot']} a {_n(e['precio'], 0)} · ganancia "
+            lineas.append(f"🔴 *Venta* slot {_slot(e['slot'])} a {_n(e['precio'], 0)} · ganancia "
                           f"{_signo(e['ganancia'])} USDT ({_signo(e['pct'], 2)} %) en {e['horas']} h")
         elif e["tipo"] == "venta_parcial":
-            lineas.append(f"🔴 *Venta parcial* slot {e['slot']}: {_n(e['qty'], 6)} BTC a {_n(e['precio'], 0)} · "
+            lineas.append(f"🔴 *Venta parcial* slot {_slot(e['slot'])}: {_n(e['qty'], 6)} BTC a {_n(e['precio'], 0)} · "
                           f"ganancia {_signo(e['ganancia'])} USDT")
         elif e["tipo"] == "deposito":
             txt = f"💵 *Depósito* {_n(e['monto'])} USDT detectado (lote {e['lote']})"
-            if e["reemplaza"]:
-                txt += f" · reemplaza a los atrapados {', '.join(map(str, e['reemplaza']))}, que pasan a holding"
+            if e.get("grupo_barato"):
+                txt += (f" · A y B estaban atrapados: el grupo más barato ({', '.join(map(_slot, e['reemplaza']))}) "
+                        "pasa a holding y recibe el depósito")
+            elif e["reemplaza"]:
+                txt += f" · reemplaza a los atrapados {', '.join(map(_slot, e['reemplaza']))}, que pasan a holding"
+            if e.get("abre_b"):
+                txt += " · A está ocupado: abre el grupo B (B1-B3)"
             if e["ajeno"] > 0.005:
                 txt += f" · {_n(e['ajeno'])} USDT sobre el tope quedan aparte"
             lineas.append(txt)
         elif e["tipo"] == "reemplazo_4":
-            lineas.append(f"🔁 El 4.º slot reemplaza a los atrapados {', '.join(map(str, e['reemplaza']))}, "
-                          "que pasan a holding")
+            quien = "El grupo B cubre" if e.get("via") == "B" else "El 4.º slot reemplaza"
+            lineas.append(f"🔁 {quien} a los atrapados {', '.join(map(_slot, e['reemplaza']))}, que pasan a holding")
         elif e["tipo"] == "holding":
             lineas.append(f"🟠 *Holding*: {_n(e['qty'], 6)} BTC a {_n(e['precio'], 0)} ({_n(e['usdt'])} USDT)")
     return "\n".join(lineas)
@@ -485,14 +501,15 @@ def mensaje_resumen_md(cfg: Dict, est: Dict, m: ml.MotorLotes, precio: float, ra
             od = est.get("ordenes", {}).get(str(i))
             venta = f"{float(od['precio']):9.0f}" if od else "   sin orden"
             marca = "atrapado" if m.atrapado[i - 1] else "comprado"
-            filas.append(f"{i:<5} {marca} {s.costo:7.1f} {s.entrada:9.0f} {venta}")
+            filas.append(f"{_slot(i):<5} {marca} {s.costo:7.1f} {s.entrada:9.0f} {venta}")
         elif s.nominal > 0 or i <= 3:
-            filas.append(f"{i:<5} libre    {s.nominal:7.1f}")
+            filas.append(f"{_slot(i):<5} libre    {s.nominal:7.1f}")
     filas.append("```")
     gan = float(ops["ganancia"].sum()) if len(ops) else 0.0
     con_bot = m.patrimonio_btc(precio)
     lineas = [
-        f"{MARCA} Desde {est['inicio'][:10]}, lotes de {_n(m.max_ciclos, 0)} ciclos desde {est['inicio_lotes'][:10]}. "
+        f"{MARCA} Desde {est['inicio'][:10]}, lotes de {_n(m.max_ciclos, 0)} ciclos desde {est['inicio_lotes'][:10]}"
+        f"{', grupos A y B desde ' + est['inicio_ab'][:10] if est.get('inicio_ab') else ''}. "
         f"BTC {_n(precio, 0)} · rango diario {_n(rango * 100, 2)} %",
         *filas,
         f"Ventas: {len(ops)} · ganancia realizada {_signo(gan)} USDT · costo de atrapadas reemplazadas "
@@ -536,6 +553,18 @@ def migrar_v04(estado: Dict, cfg: Dict, combo: Dict, ahora: pd.Timestamp) -> Dic
         os.replace(r["eq"], eq_v04)
     log.warning("btc_rangos_real: estado v0.4 migrado a lotes (respaldo en %s)", destino)
     return nuevo
+
+
+def migrar_ab(estado: Dict, cfg: Dict, ahora: pd.Timestamp) -> Dict:
+    """Pasa el estado de lotes (`MotorLotes`) a dos grupos (`MotorAB`), sin tocar el exchange: A
+    queda como estaba, con sus ventas vivas, y B vacío. Respalda la carpeta entera antes."""
+    import shutil
+    destino = OUT_DIR.parent / f"real_lotes_{ahora:%Y%m%d%H%M}"
+    shutil.copytree(OUT_DIR, destino)
+    m = ml.MotorAB.desde_dict(estado["motor"], papel.config_motor(cfg))
+    log.warning("btc_rangos_real: estado de lotes migrado a dos grupos A y B (respaldo en %s)", destino)
+    return dict(estado, combo=papel.combo(cfg), reglas="lotes_ab", inicio_ab=str(ahora), respaldo_lotes=str(destino),
+                motor=m.a_dict())
 
 
 # --- job ------------------------------------------------------------------------------
@@ -602,7 +631,7 @@ def run_btc_rangos_real(ahora: Optional[datetime] = None, cliente: Optional[Clie
             m.depositar(capital, 0, t_ejec, precio)
             m.sig_lote = 1
             m.iniciar_cortes(capital, precio)
-            estado = {"inicio": str(ahora), "inicio_lotes": str(ahora), "reglas": "lotes", "modo": "real",
+            estado = {"inicio": str(ahora), "inicio_lotes": str(ahora), "reglas": cfg["reglas"], "modo": "real",
                       "combo": combo, "ultima_barra": str(t_barra), "ultimo_resumen": None, "ordenes": {},
                       "compra_en_curso": None, "pausa": None, "usdt_ajeno": usdt - capital,
                       "comisiones_cuenta": com, "precio_inicio": precio}
@@ -617,18 +646,25 @@ def run_btc_rangos_real(ahora: Optional[datetime] = None, cliente: Optional[Clie
                 f"{MARCA} Arranca con {_n(capital, 0)} USDT en 3 slots, lotes de {cfg['ciclos_por_lote']} ciclos. "
                 f"{papel.describir_combo(cfg)}. Primera decisión con la vela que cierra a las {t_ejec:%H:%M} UTC.{aviso}"))
             return {"nuevo": True}
-        if estado.get("reglas") != "lotes" and cfg.get("reglas") == "lotes":
+        if estado.get("reglas") not in papel.REGLAS_LOTES and cfg.get("reglas") in papel.REGLAS_LOTES:
             estado = migrar_v04(estado, cfg, combo, ahora)
             _emitir("btc_real_inicio", "INFO", mensaje_md=(
                 f"{MARCA} Pasa a lotes de {cfg['ciclos_por_lote']} ciclos, sin corte el día 3: un slot atrapado "
                 "espera con su venta y se reemplaza cuando depositas USDT en spot. Las órdenes vivas siguen."))
+        if estado.get("reglas") == "lotes" and cfg.get("reglas") == "lotes_ab":
+            estado = migrar_ab(estado, cfg, ahora)
+            _emitir("btc_real_inicio", "INFO", mensaje_md=(
+                f"{MARCA} Pasa a dos grupos: A (A1-A3, los slots de hoy, que siguen con sus ventas) y B (B1-B3). "
+                "Un depósito que llega con algún slot de A abierto abre B y compra enseguida; B hace sus "
+                f"{cfg['ciclos_por_lote']} ciclos y pasa a holding. Si A se atrapa, lo cubre B o el siguiente "
+                "depósito; si se atrapan los dos, el depósito manda a holding al grupo más barato."))
         if estado.get("combo") != combo:
             if "combo" not in _AVISADO:
                 _AVISADO.add("combo")
                 _emitir("btc_real_alerta", "WARN", detail="la config real cambió respecto del estado; no corre")
             return None
 
-        m = ml.MotorLotes.desde_dict(estado["motor"], mcfg)
+        m = papel.clase_motor(cfg).desde_dict(estado["motor"], mcfg)
         m.meses = list(estado.get("meses_pendientes") or [])
         corrida = Corrida(cfg, estado, m, cli, reglas, ahora)
         corrida.guardar()  # una migración recién hecha queda escrita antes de tocar el exchange

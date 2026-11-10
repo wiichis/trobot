@@ -1,8 +1,48 @@
 # Bot BTC por rangos en real — hitos y criterios
 
-Dos versiones, cada una con sus reglas fijadas antes de operar:
+Tres versiones, cada una con sus reglas fijadas antes de operar:
 - **v0.4** (24/10/2026 → la migración): A · E4 0,5 · S4 0,75 · G4 con reposición parcial y cierre forzado el día 3. Lo que sigue en la sección "v0.4" quedó como estaba.
-- **Lotes de 3 ciclos** (desde la migración, decidida el 02/11/2026): lo que rige ahora.
+- **Lotes de 3 ciclos** (02/11/2026 → el deploy de A y B).
+- **Lotes de 3 ciclos con dos grupos, A y B** (desde el deploy, decidido el 09/11/2026): lo que rige ahora.
+
+## Dos grupos, A y B (fijado el 09/11/2026, antes de desplegar)
+
+### Qué se prueba
+
+- **Reglas** (`MotorAB` de `pkg/btc_rangos_lotes.py`, la variante `gr3` de `scripts/btc_rangos_lotes_sim.py`; la simulación corre la misma clase):
+  - **Grupo A**: los slots 1-3 con el 4.º. Funciona como los lotes de 3 ciclos.
+  - **Grupo B**: los slots 5-7 (en los avisos, B1-B3). Como máximo hay dos grupos.
+  - **Depósito**:
+    - primero reemplaza a cada atrapado que cubre por sí solo, de A o de B, del más barato al más caro; su BTC pasa a holding;
+    - con lo que sobra, si quedan atrapados sin cubrir y **A y B están los dos atrapados**, el grupo más barato (la suma del costo de sus atrapados) pasa a holding, sin importar el monto, y recibe el depósito;
+    - si quedan atrapados sin cubrir y no están los dos grupos atrapados, el resto va al 4.º slot, como hoy;
+    - sin atrapados: con A entero libre, va en tercios a A; con algún slot de A abierto, **abre B en tercios**; con B también ocupado, va al grupo con menos slots abiertos (empate: A).
+  - **B cubre a A**: un slot libre de B cuyo USDT cubre a un atrapado de A lo reemplaza. El BTC de A pasa a holding y el dinero de B, con sus ciclos contados, pasa a ese slot.
+  - **Ganancia de B**: el 90 % queda en su slot y el 10 % va a holding. Cuando el lote del slot cumple sus 3 ciclos, el capital compra holding y la ganancia acumulada pasa a A.
+  - **1 compra por día por grupo**. Dentro del grupo entra el slot libre que lleva más tiempo esperando.
+- **Decisión del usuario (09/11)**: quiere poder depositar en cualquier momento, incluso cuando le toque comprar más BTC, sin que el dinero espere detrás de slots abiertos. Hoy tiene los 3 slots abiertos a ~−7 % sin atrapar y quiere depositar 500.
+- **Lo que dice la simulación** (200 calendarios, 2021-2026; las variantes del día están en [btc_rangos_lotes_informe.md](btc_rangos_lotes_informe.md)):
+  - **BTC contra el DCA puro**: −1,12 %. Los lotes de 3 ciclos dan −1,20 %.
+  - **Contra los lotes de 3 ciclos, mismo calendario**: +0,11 pp (2021-2023 −0,04, 2024-2026 +0,09). Es un empate, así que **no pasa** el criterio fijado (> 0 en los dos tramos). Lo que gana es flujo: como máximo 6 atrapados a la vez y 21 % de USDT quieto, contra 25 %.
+  - **Lo que hace el bot solo** (200 + 500/mes, 4 años): realiza +1.200 a +1.600 USDT y pierde entre 900 y 1.500 en atrapados. El neto queda entre −207 y +234 USDT. El capital que opera se queda en ~300-900 USDT y el resto termina en holding.
+- **Sin cambios**: la señal, el TP, los 3 ciclos, el atrapado (−10 % o 30 días), los cortes automáticos y la detección de depósitos (tope de 500 por depósito).
+
+### Cómo se mide
+
+- Igual que los lotes de 3 ciclos: neto del ciclo en `mensual.csv` y BTC contra el DCA puro.
+- **En `mensual.csv` no cambian las columnas**: `reemplazos_deposito` incluye los del grupo más barato y `reemplazos_4` los que cubre B. El detalle está en `st` de `estado.json` (`reemplazos_grupo`, `reemplazos_grupo_barato`, `grupo_a_holding`, `grupos`).
+- La sombra en papel corre la misma regla con los mismos depósitos. Los experimentos `exp_b1` y `exp_v04` siguen como estaban.
+
+### Hitos
+
+| Hito | Fecha | Qué se mira | Qué decide |
+|---|---|---|---|
+| N0: migración | la primera corrida después del deploy | Respaldo en `real_lotes_<fecha>/`. A queda igual: mismos slots y mismas cantidades en sus ventas. B queda vacío. Contra BingX directo: BTC = slots + holding y USDT = bot + `usdt_ajeno`. | Si no coinciden, se apaga (`enabled: false`) y se corrige |
+| N1: depósito de 500 | cuando el usuario deposite | En `depositos.csv`, que abra B (166,67 por slot) y que el aviso lo diga. B compra una vez por día como máximo, con sus ventas `BRS5`-`BRS7`. Todo contra los saldos de BingX. | Lo mismo |
+| N2: primer reemplazo por B o por el grupo más barato | cuando pase | La venta al TP cancelada antes, el BTC en holding y el slot con el dinero nuevo, contra BingX | Lo mismo |
+| M2: primer corte | 03/12/2026 | Como en los lotes de 3 ciclos | Lo mismo |
+| **H3: veredicto** | **03/06/2027** | Los mismos cuatro criterios | Seguir, ajustar o apagar |
+
 
 ## Lotes de 3 ciclos (fijado el 02/11/2026, antes de desplegar)
 
@@ -175,3 +215,5 @@ La pausa la levanta una persona, después de revisar.
 | 03/11 01:01 | La corrida siguiente colocó las 3 ventas al TP nuevo (82.172,29 / 79.171,00 / 79.375,61), con el aviso falso de "cancelada por fuera" del slot 1. Escribió el corte del 2026-10 en `mensual.csv` (neto −1,45 USDT, con el latente). Contra BingX directo: 3 ventas PENDING, BTC bloqueado 0,002395 = los 3 slots, libre 0,00000144 = holding, USDT 1,22217461 sin cambio. `exp_v04` cerró su ciclo: 3 slots atrapados a holding. |
 | 04/11 15:01-16:01 | Se llenaron las ventas de los slots 2 y 3 (79.089,24 y 79.293,64; +0,89 USDT cada una) y a las 16:01 se recompró el slot 2: 0,000793 BTC a 80.456,85. Como BTC siguió subiendo después de vender, la ventaja contra el DCA bajó de +4,68 % a +3,34 %: es el costo de la regla cuando BTC sube, no una falla. El usuario no vio el aviso de la compra y sí el del papel, que llega una hora después. El log dice que el aviso del real salió a las 16:01:03 con HTTP 200 al mismo chat. Desde el 05/11 el log guarda el `message_id` de Telegram (`ok:msg=<n>`), así que la entrega se puede probar desde el server. |
 | 05/11 02:24 | **Revisión contra BingX directo: coincide.** 2 ventas PENDING (slot 1 a 82.087,43 y slot 2 a 81.773,67); BTC bloqueado 0,001568 = los 2 slots; libre 0,00000165 = holding; USDT 65,50272507 = USDT del bot 65,49364505 + `usdt_ajeno`. Al 05/11: 8 compras con deslizamiento mediano de 0 bps, 6 ventas por TP, +5,40 USDT realizados, sin atrapados ni pausa. Desde la migración falta una sola corrida horaria, la del 03/11 00:01. |
+| 09/11 | **Decisión del usuario: dos grupos, A y B** (`gr3`), después de simular 5 variantes en el día. Los 3 slots de A estaban abiertos a ~−7 % sin atrapar y un depósito iba a quedar esperando detrás de ellos. La simulación empata con los lotes de 3 ciclos (+0,11 pp); el usuario la elige por el flujo. Capital del bot en la simulación: no crece (se queda en los depósitos de 1-2 meses). |
+| 10/11 03:30 | **Foto de prod para las pruebas** (`tests/datos/btc_rangos_lotes_20261110/`). Contra BingX directo: USDT 1,73892737 = bot 1,72984735 + `usdt_ajeno` 0,00908002; BTC bloqueado 0,002361 = los 3 slots; libre 0,000001857 = holding; 3 ventas PENDING (82.178,11 / 81.864,00 / 81.711,58). Con BTC a ~75.000 los slots están a −6,5 / −6,7 / −7,0 % y se atrapan por los 30 días el 27/11, el 04/12 y el 05/12. |

@@ -9,6 +9,10 @@ S4 0,75 con piso de costo, 90 % de la ganancia queda en el bot y 10 % a holding.
 `pkg/btc_rangos.json`. El estado v0.4 se migra solo en la primera corrida, con respaldo en
 `archivos/btc_rangos/papel_v04_<fecha>/`.
 
+Desde el 09/11/2026, con `"reglas": "lotes_ab"`, usa `MotorAB`: dos grupos de slots, A (1-3 y el
+4.º) y B (5-7). El estado de `MotorLotes` se migra solo, con respaldo en
+`archivos/btc_rangos/papel_lotes_<fecha>/`. Los experimentos siguen con `"lotes"`.
+
 Paridad con la simulación por construcción: el job alimenta `MotorLotes.vela`, el mismo paso de
 `scripts/btc_rangos_lotes_sim.py`, con las velas 1 h CERRADAS de BingX spot, una por una y en
 orden. Las señales salen de `pkg/btc_rangos_reglas.py`. Los fills se simulan igual que en el
@@ -51,6 +55,7 @@ DEPOSITOS_REAL = BASE_DIR / "archivos" / "btc_rangos" / "real" / "depositos.csv"
 API = "https://open-api.bingx.com"
 VENTANA_VELAS = 1000          # ~41 días: el rango de 14 días queda calculado en las últimas ~26
 MIN_VELAS = 24 * 16
+REGLAS_LOTES = ("lotes", "lotes_ab")
 CAMPOS_COMBO = ("reglas", "ciclos_por_lote", "caida_atrapado", "dias_atrapado", "entrada", "filtro", "salida",
                 "ganancia", "dia_cierre", "capital")
 
@@ -65,15 +70,24 @@ def combo(cfg: Dict) -> Dict:
 
 
 def config_motor(cfg: Dict) -> mm.Config:
-    assert cfg.get("reglas") == "lotes" and cfg["ganancia"] == "G4", "el motor de lotes es G4"
+    assert cfg.get("reglas") in REGLAS_LOTES and cfg["ganancia"] == "G4", "el motor de lotes es G4"
     return ml.config(salida=cfg["salida"], comision=float(cfg.get("comision", mm.COMISION)),
                      slippage=float(cfg.get("slippage", mm.SLIPPAGE)),
                      min_orden=float(cfg.get("min_orden_usdt", mm.MIN_ORDEN_USDT)),
                      dia_cierre=int(cfg.get("dia_cierre", 3)))
 
 
+def clase_motor(cfg: Dict):
+    return ml.MotorAB if cfg.get("reglas") == "lotes_ab" else ml.MotorLotes
+
+
+def nombre_slot(n: int) -> str:
+    """El slot `n` (1-7) como lo ve el usuario: A1-A3, el 4.º y B1-B3."""
+    return f"A{n}" if n <= 3 else ("4.º" if n == 4 else f"B{n - 4}")
+
+
 def motor_nuevo(cfg: Dict) -> ml.MotorLotes:
-    return ml.MotorLotes(config_motor(cfg), max_ciclos=int(cfg["ciclos_por_lote"]),
+    return clase_motor(cfg)(config_motor(cfg), max_ciclos=int(cfg["ciclos_por_lote"]),
                          caida=float(cfg["caida_atrapado"]), dias=float(cfg["dias_atrapado"]))
 
 
@@ -198,6 +212,8 @@ def describir_combo(cfg: Dict) -> str:
     else:
         vende = f"salida {cfg['salida']}"
     reinv = int(round(mm.GANANCIA[cfg["ganancia"]] * 100))
+    if cfg.get("reglas") == "lotes_ab":
+        slots += " · dos grupos de 3 slots (A y B)"
     return f"{slots} · {compra} · {vende} · {reinv} % de la ganancia queda en el bot"
 
 
@@ -205,12 +221,12 @@ def mensaje_operaciones_md(eventos: List[Dict]) -> str:
     lineas = ["_Modo papel: sin dinero real._", ""]
     for e in eventos:
         if e["tipo"] == "compra":
-            lineas.append(f"🟢 *Compra* slot {e['slot']} · {_n(e['qty'], 6)} BTC a {_n(e['precio'], 0)} "
+            lineas.append(f"🟢 *Compra* slot {nombre_slot(e['slot'])} · {_n(e['qty'], 6)} BTC a {_n(e['precio'], 0)} "
                           f"({_n(e['usdt'])} USDT) · vende en {_n(e['objetivo'], 0)} o más")
         elif e["tipo"] == "deposito":
             lineas.append(f"💵 Depósito del real: {_n(e['monto'])} USDT (lote {e['lote']})")
         else:
-            lineas.append(f"🔴 *Venta* slot {e['slot']} a {_n(e['precio'], 0)} · ganancia "
+            lineas.append(f"🔴 *Venta* slot {nombre_slot(e['slot'])} a {_n(e['precio'], 0)} · ganancia "
                           f"{_signo(e['ganancia'])} USDT ({_signo(e['pct'], 2)} %) en {e['horas']} h")
     return "\n".join(lineas)
 
@@ -232,9 +248,9 @@ def mensaje_resumen_md(cfg: Dict, m: ml.MotorLotes, precio: float, rango: float,
     for i, s in enumerate(m.slots, 1):
         if s.abierto:
             marca = "atrapado" if m.atrapado[i - 1] else "comprado"
-            filas.append(f"{i:<5} {marca} {s.costo:7.1f} {s.entrada:9.0f} {m.precio_tp(s):9.0f}")
+            filas.append(f"{nombre_slot(i):<5} {marca} {s.costo:7.1f} {s.entrada:9.0f} {m.precio_tp(s):9.0f}")
         elif s.nominal > 0 or i <= 3:
-            filas.append(f"{i:<5} libre    {s.nominal:7.1f}")
+            filas.append(f"{nombre_slot(i):<5} libre    {s.nominal:7.1f}")
     filas.append("```")
     gan = float(ops["ganancia"].sum()) if len(ops) else 0.0
     con_bot = m.patrimonio_btc(precio)
@@ -285,6 +301,19 @@ def migrar_v04(estado: Dict, cfg: Dict, ahora: pd.Timestamp, out: Optional[Path]
     log.warning("btc_rangos: estado v0.4 migrado a lotes (respaldo en %s)", destino)
     return dict(estado, combo=combo(cfg), reglas="lotes", inicio_lotes=str(ahora), respaldo_v04=str(destino),
                 motor=m.a_dict(), precio_inicio=precio_inicio, lotes_aplicados=[])
+
+
+def migrar_ab(estado: Dict, cfg: Dict, ahora: pd.Timestamp, out: Optional[Path] = None) -> Dict:
+    """Pasa el estado de `MotorLotes` a `MotorAB`, con respaldo de la carpeta: A queda como estaba
+    (slots, tramos, atrapados y su compra del día) y B vacío. Los CSV no cambian de columnas."""
+    import shutil
+    out = Path(out or OUT_DIR)
+    destino = out.parent / f"{out.name}_lotes_{ahora:%Y%m%d%H%M}"
+    shutil.copytree(out, destino)
+    m = ml.MotorAB.desde_dict(estado["motor"], config_motor(cfg))
+    log.warning("btc_rangos: estado de lotes migrado a dos grupos A y B (respaldo en %s)", destino)
+    return dict(estado, combo=combo(cfg), reglas="lotes_ab", inicio_ab=str(ahora), respaldo_lotes=str(destino),
+                motor=m.a_dict())
 
 
 # --- job ------------------------------------------------------------------------------
@@ -338,7 +367,7 @@ def run_btc_rangos(ahora: Optional[datetime] = None, fuentes: Optional[Dict[str,
             m.sig_lote = 1
             m.iniciar_cortes(capital, precio0)
             m.ciclo = mm.ciclo_de(t0, mcfg.dia_cierre)
-            estado = {"inicio": str(ahora), "inicio_lotes": str(ahora), "reglas": "lotes", "modo": modo,
+            estado = {"inicio": str(ahora), "inicio_lotes": str(ahora), "reglas": cfg["reglas"], "modo": modo,
                       "combo": combo(cfg), "ultima_barra": str(v.index[-1]), "ultimo_resumen": None,
                       "precio_inicio": precio0, "lotes_aplicados": [], "motor": m.a_dict()}
             _guardar_estado(estado, out)
@@ -347,8 +376,11 @@ def run_btc_rangos(ahora: Optional[datetime] = None, fuentes: Optional[Dict[str,
                 f"{cfg['ciclos_por_lote']} ciclos. {describir_combo(cfg)}. "
                 f"Opera desde la vela que abre a las {t0:%H:%M} UTC."))
             return {"nuevo": True, "procesadas": 0}
-        if estado.get("reglas") != "lotes" and cfg.get("reglas") == "lotes":
+        if estado.get("reglas") not in REGLAS_LOTES and cfg.get("reglas") in REGLAS_LOTES:
             estado = migrar_v04(estado, cfg, ahora, out)
+            _guardar_estado(estado, out)
+        if estado.get("reglas") == "lotes" and cfg.get("reglas") == "lotes_ab":
+            estado = migrar_ab(estado, cfg, ahora, out)
             _guardar_estado(estado, out)
         if estado.get("combo") != combo(cfg):
             if f"combo:{out}" not in _AVISADO:
@@ -358,7 +390,7 @@ def run_btc_rangos(ahora: Optional[datetime] = None, fuentes: Optional[Dict[str,
                                f"Para cambiar, archivar {out} y reiniciar.")
             return None
 
-        m = ml.MotorLotes.desde_dict(estado["motor"], mcfg)
+        m = clase_motor(cfg).desde_dict(estado["motor"], mcfg)
         deps = depositos_del_real(fuentes.get("depositos"))
         aplicados = set(estado.get("lotes_aplicados") or [])
         deps = deps[~deps["lote"].isin(aplicados) & (deps["t"] >= pd.Timestamp(estado["inicio_lotes"][:19]).floor("h"))]

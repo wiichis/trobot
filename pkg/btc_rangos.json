@@ -1,10 +1,10 @@
 {
-  "_comentario": "Bot BTC por rangos en modo PAPEL (22/10/2026): no manda órdenes. Desde el 02/11/2026 usa las reglas de lotes de pkg/btc_rangos_lotes.py (reponer sólo cuando hay dinero: cada depósito hace 3 ciclos y después compra BTC de holding; el atrapado a −10 % o 30 días espera con su venta hasta que un depósito lo reemplaza; el día 3 es sólo un corte contable). Corre como SOMBRA del real con el mismo capital (186,65 USDT) y los mismos depósitos, que lee de archivos/btc_rangos/real/depositos.csv. El estado v0.4 se migra solo en la primera corrida (respaldo en archivos/btc_rangos/papel_v04_<fecha>/). Cambiar la combinación exige archivar archivos/btc_rangos/papel/.",
+  "_comentario": "Bot BTC por rangos en modo PAPEL (22/10/2026): no manda órdenes. Desde el 02/11/2026 usa las reglas de lotes de pkg/btc_rangos_lotes.py (reponer sólo cuando hay dinero: cada depósito hace 3 ciclos y después compra BTC de holding; el atrapado a −10 % o 30 días espera con su venta hasta que un depósito lo reemplaza; el día 3 es sólo un corte contable). Corre como SOMBRA del real con el mismo capital (186,65 USDT) y los mismos depósitos, que lee de archivos/btc_rangos/real/depositos.csv. El estado v0.4 se migra solo en la primera corrida (respaldo en archivos/btc_rangos/papel_v04_<fecha>/). Cambiar la combinación exige archivar archivos/btc_rangos/papel/. Desde el 09/11/2026 (decisión del usuario) usa dos grupos de slots, MotorAB de pkg/btc_rangos_lotes.py (simulación gr3: empata con lotes, −1,12 % de BTC contra el DCA): A = slots 1-3 con el 4.º y B = slots 5-7. Un depósito que llega con algún slot de A abierto abre B; un slot libre de B cubre a un atrapado de A; con A y B atrapados, el depósito manda a holding al grupo más barato. 1 compra por día por grupo. El estado de lotes se migra solo en la primera corrida (respaldo en archivos/btc_rangos/papel_lotes_<fecha>/).",
   "enabled": true,
   "modo": "papel",
   "symbol": "BTC-USDT",
   "capital": 186.65,
-  "reglas": "lotes",
+  "reglas": "lotes_ab",
   "ciclos_por_lote": 3,
   "caida_atrapado": 0.1,
   "dias_atrapado": 30,

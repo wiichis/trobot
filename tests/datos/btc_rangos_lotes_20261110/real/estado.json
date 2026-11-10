@@ -1,0 +1,217 @@
+{
+ "inicio": "2026-10-25 00:01:00.898060+00:00",
+ "modo": "real",
+ "combo": {
+  "reglas": "lotes",
+  "ciclos_por_lote": 3,
+  "caida_atrapado": 0.1,
+  "dias_atrapado": 30,
+  "entrada": "E4_0.5",
+  "filtro": false,
+  "salida": "S4_0.75",
+  "ganancia": "G4",
+  "dia_cierre": 3,
+  "capital": 186.65
+ },
+ "ultima_barra": "2026-11-10 02:00:00",
+ "ultimo_resumen": "2026-11-09",
+ "ordenes": {
+  "1": {
+   "order_id": "2119943383458775040",
+   "client_id": "BRS12611100001",
+   "precio": "82178.11",
+   "qty": "0.000776",
+   "desde": "2026-11-10 00:01:00.665127+00:00"
+  },
+  "2": {
+   "order_id": "2119943388584214528",
+   "client_id": "BRS22611100001",
+   "precio": "81864.00",
+   "qty": "0.000792",
+   "desde": "2026-11-10 00:01:00.665127+00:00"
+  },
+  "3": {
+   "order_id": "2119943393579630592",
+   "client_id": "BRS32611100001",
+   "precio": "81711.58",
+   "qty": "0.000793",
+   "desde": "2026-11-10 00:01:00.665127+00:00"
+  }
+ },
+ "compra_en_curso": null,
+ "pausa": null,
+ "usdt_ajeno": 0.009080019999998967,
+ "comisiones_cuenta": {
+  "taker": 0.001,
+  "maker": 0.001
+ },
+ "meses_pendientes": [],
+ "motor": {
+  "slots": [
+   {
+    "nominal": 63.30272773649367,
+    "abierto": true,
+    "activo": true,
+    "costo": 62.75484012,
+    "qty": 0.000776,
+    "entrada": 80765.56,
+    "maximo": 80765.56,
+    "armado": false,
+    "desde": "2026-10-28T13:00:00",
+    "entro_en_vela": false
+   },
+   {
+    "nominal": 63.83689683342568,
+    "abierto": true,
+    "activo": true,
+    "costo": 63.80228205,
+    "qty": 0.000792,
+    "entrada": 80456.85,
+    "maximo": 80456.85,
+    "armado": false,
+    "desde": "2026-11-04T16:00:00",
+    "entro_en_vela": false
+   },
+   {
+    "nominal": 63.83689683342568,
+    "abierto": true,
+    "activo": true,
+    "costo": 63.763797700000005,
+    "qty": 0.000793,
+    "entrada": 80307.05,
+    "maximo": 80307.05,
+    "armado": false,
+    "desde": "2026-11-05T11:00:00",
+    "entro_en_vela": false
+   },
+   {
+    "nominal": 0.0,
+    "abierto": false,
+    "activo": true,
+    "costo": 0.0,
+    "qty": 0.0,
+    "entrada": 0.0,
+    "maximo": 0.0,
+    "armado": false,
+    "desde": null,
+    "entro_en_vela": false
+   }
+  ],
+  "tr": [
+   [
+    {
+     "lote": 0,
+     "usdt": 63.30272773649367,
+     "ciclos": 0,
+     "t0": "2026-11-02T23:01:00.891494",
+     "p0": 80877.24
+    }
+   ],
+   [
+    {
+     "lote": 0,
+     "usdt": 63.30272773649367,
+     "ciclos": 1,
+     "t0": "2026-11-02T23:01:00.891494",
+     "p0": 80877.24
+    },
+    {
+     "lote": -1,
+     "usdt": 0.5341690969320091,
+     "ciclos": 0,
+     "t0": "2026-11-04T15:00:00",
+     "p0": 79089.24
+    }
+   ],
+   [
+    {
+     "lote": 0,
+     "usdt": 63.30272773649367,
+     "ciclos": 1,
+     "t0": "2026-11-02T23:01:00.891494",
+     "p0": 80877.24
+    },
+    {
+     "lote": -1,
+     "usdt": 0.5341690969320091,
+     "ciclos": 0,
+     "t0": "2026-11-04T15:00:00",
+     "p0": 79089.24
+    }
+   ],
+   []
+  ],
+  "esp": [
+   [
+    {
+     "lote": -1,
+     "usdt": 0.5341690969320091,
+     "ciclos": 0,
+     "t0": "2026-11-04T15:00:00",
+     "p0": 79089.24
+    }
+   ],
+   [],
+   [],
+   []
+  ],
+  "atrapado": [
+   false,
+   false,
+   false,
+   false
+  ],
+  "pend_holding": 0.0,
+  "reserva": 0.5400767222530034,
+  "holding_btc": 1.8569999999999654e-06,
+  "bench_btc": 0.002304,
+  "st": {
+   "atr_usdt": 0.0,
+   "atr_btc_bot": 0.0,
+   "atr_btc_dca": 0.0,
+   "depositado": 186.65,
+   "realizado": 5.400767222530035,
+   "atrapadas_costo": 0.0,
+   "n_atrapadas": 0,
+   "reemplazos_deposito": 0,
+   "reemplazos_4": 0,
+   "holding_gastado": 0.0,
+   "base_atrapadas": 0.0,
+   "usdt_sale_ciclos": 0.0,
+   "usdt_sale_atrapado": 0.0,
+   "ocioso": 0.0,
+   "total": 0.0,
+   "ventas_4": 0,
+   "ventas": 6,
+   "entradas": 9
+  },
+  "corte_previo": {
+   "realizado": 3.620203566090005,
+   "atrapadas_costo": 0.0,
+   "n_atrapadas": 0,
+   "depositado": 186.65,
+   "ventas": 4,
+   "entradas": 7,
+   "reemplazos_deposito": 0,
+   "reemplazos_4": 0,
+   "latente": 5.0726581299999935,
+   "capital_bot": 190.27020356609,
+   "precio": 76820.23
+  },
+  "sig_lote": 1,
+  "ciclo": "2026-11",
+  "n_cierres": 1,
+  "ultimo_dia_entrada": "2026-11-05",
+  "pendientes": [],
+  "rango": 0.023319206572050083,
+  "comisiones": 0.0,
+  "max_ciclos": 3,
+  "caida": 0.1,
+  "dias": 30
+ },
+ "actualizado": "2026-11-10 03:01:00.931815+00:00",
+ "reglas": "lotes",
+ "inicio_lotes": "2026-11-02 23:01:00.891494+00:00",
+ "respaldo_v04": "/home/ubuntu/TRobot/archivos/btc_rangos/real_v04_202611022301",
+ "precio_inicio": 80877.24
+}

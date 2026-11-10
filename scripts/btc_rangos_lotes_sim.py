@@ -53,7 +53,90 @@ MEJORAS (28/10/2026), fijadas antes de correr (plan aprobado por el usuario):
   mediana supera al percentil 90 de su placebo en el continuo; (4) ningún mes explica más del
   50 % de los aumentos de ventaja (mediana entre calendarios).
 
+GRUPOS PARALELOS (09/11/2026), fijado antes de correr (pedido del usuario: que un depósito compre
+BTC, haga sus ciclos y pase a holding aunque los 3 slots estén abiertos, en vez de esperar):
+- `gp3` = `b3` (lotes de 3 ciclos, la regla del real) más esto: el depósito primero reemplaza a
+  los atrapados que cubre, como hoy. Si con el resto el grupo A (slots 1-3) está entero libre, va
+  en tercios a A, como hoy; si algún slot de A está abierto, el resto abre un grupo propio de 3
+  slots en tercios (reusa uno ya terminado si hay). El 4.º slot deja de recibir depósitos.
+- Grupo paralelo: misma señal y mismo TP. Cada slot hace 3 ciclos y después todo su USDT compra
+  BTC de holding: el capital más el 90 % de la ganancia, que se queda en el slot (default del
+  usuario: "la ganancia del grupo B pasa a holding con él"); el 10 % va a holding como siempre.
+  Se atrapa con la misma regla (−10 % o 30 días), espera con su TP y lo reemplaza el primer
+  depósito que lo cubra (su BTC pasa a holding), igual que a uno de A.
+- 1 compra por día entre todos los slots (default del usuario). Entre los libres entra el que
+  lleva más tiempo esperando; en `b3` entra el de número más bajo, pero con grupos ese orden deja
+  sin turno a los slots nuevos cada vez que uno de A está libre.
+- Placebo `placebo_gp3`: las mismas reglas con entradas al azar.
+- Decide (criterio prometido al usuario): pasa si la mediana de la diferencia pareada gp3 − b3 de
+  la ventaja de BTC contra el DCA (mismo calendario) es > 0 en 2021-2023 Y en 2024-2026. Los 4
+  criterios contra el DCA se informan igual.
+- RESULTADO gp3: NO PASA (−0,55 pp contra b3; 2021-2023 +0,16, 2024-2026 −0,67). El USDT ocioso
+  sube de 25 % a 54 %: la compra diaria compartida no alcanza (señal el 80 % de los días, 9 compras
+  por grupo, hasta 22-34 grupos a la vez, 32 días medianos del depósito a holding).
+- `gpi3` (EXPLORATORIO, agregado DESPUÉS de ver gp3, a pedido del usuario): igual a gp3, pero cada
+  grupo (A con el 4.º, y cada grupo paralelo) tiene su propio límite de 1 compra por día, así que
+  cada depósito opera como un bot independiente de 3 slots. Mismo criterio de decisión. Por ser un
+  segundo intento sobre los mismos datos, si pasa no alcanza para el real sin confirmarlo en papel.
+- RESULTADO gpi3: NO PASA (−0,62 pp contra b3; 2021-2023 −0,65, 2024-2026 +0,04). El ocioso baja a
+  40 %, pero sigue arriba del 25 % de b3: cada grupo necesita sus propias compras, mientras que en
+  b3 el depósito agranda los slots que ya existen.
+- `gc3` CASCADA (EXPLORATORIO, 3.er intento sobre los mismos datos, regla del usuario del 09/11):
+  - Los grupos (A = slots 1-3, B, C…) funcionan como A en b3: depósitos en tercios (si un slot
+    está abierto, su tercio espera y entra con su próxima compra), 3 ciclos por lote y después
+    holding, 90 % de la ganancia reinvertida en tercios en el mismo grupo y 10 % a holding.
+  - Los atrapados (−10 % o 30 días) NO se reemplazan: esperan su TP con su BTC.
+  - Un grupo está atrapado si tiene al menos un slot atrapado. Cada depósito va al primer grupo
+    no atrapado (A, B, C…); si todos lo están, se abre uno nuevo. Si A se destraba, vuelve a A.
+  - Nunca queda USDT esperando detrás de un slot atrapado: al atraparse, lo que tenía en espera
+    se muda en tercios al grupo activo (lo mismo con la ganancia que le tocaría).
+  - 1 compra por día POR GRUPO (como gpi3); dentro del grupo, el slot de número más bajo.
+  - Mismo criterio de decisión contra b3. Si pasa, igual hay que confirmarlo en papel.
+  - RESULTADO gc3: NO PASA, la peor de todas (−2,91 % contra el DCA; −1,67 pp contra b3, gana en 0 %
+    de 200 calendarios; ni siquiera supera al p90 de su placebo, −2,74). El ocioso baja a 8 %, pero
+    hace 3.216 operaciones contra 538: cada venta al TP pasa BTC a USDT por +~1,5 % y, si BTC sigue
+    subiendo, recomprar da menos BTC. Llega a 98 slots atrapados a la vez; el peor espera 847 días.
+    Patrón de todas las variantes: cuanto más dinero pasa por el ciclo compra → TP, peor contra el DCA.
+- `gr3` GRUPOS CON REEMPLAZO (EXPLORATORIO, 4.º intento, reglas del usuario del 09/11, fijadas antes
+  de correr; plan en ~/.claude/plans/1-si-lo-cubre-reflective-turing.md):
+  - A (slots 1-3 y el 4.º) es b3. Como máximo hay dos grupos: A y B.
+  - Depósito: (1a) reemplaza a cada atrapado que cubre por sí solo, de A o de B, del más barato al
+    más caro (su BTC a holding). Con el resto:
+    - si quedan atrapados sin cubrir y A y B están los dos atrapados (≥ 1 slot atrapado cada uno),
+      el grupo más barato (suma del costo de sus atrapados) pasa a holding: sus atrapados van a
+      holding sin importar el monto, y el resto entra en tercios a ese grupo;
+    - si quedan atrapados sin cubrir y no están los dos grupos atrapados: (1b) el 4.º slot, como b3;
+    - sin atrapados: con A entero libre, en tercios a A; con algún slot de A abierto, a B en
+      tercios (lo abre, o lo reusa si terminó); si B ya está ocupado, al grupo con menos slots
+      abiertos (empate: A) y el tercio de un slot abierto espera, como en b3.
+  - (2c) Un slot de B libre cuyo USDT cubre a un atrapado de A lo reemplaza: el BTC de A a holding
+    y los tramos de B se mudan a ese slot con sus ciclos contados. Se revisa en cada vela.
+  - B: misma señal y TP; 1 compra por día por grupo (A con el 4.º es un grupo). El 90 % de la
+    ganancia queda en el slot de B y se reinvierte con él, el 10 % a holding. Cuando un slot de B ya
+    no tiene tramos de lote (el lote hizo 3 ciclos y su capital fue a holding), la ganancia
+    acumulada sale hacia A con la ruta de la ganancia de b3: reemplaza a un atrapado que cubre, si
+    no al 4.º slot si hay atrapados, si no en tercios a A.
+  - Mismo criterio de decisión contra b3. Si pasa, va a papel antes que al real.
+  - RESULTADO gr3: NO PASA, empata con b3 (−1,12 % contra el DCA; pareado contra b3 +0,11 pp en el
+    continuo, −0,04 en 2021-2023 y +0,09 en 2024-2026, con p10/p90 de ±1 pp: ruido). Logra lo que
+    buscaba el usuario: atrapados a la vez máx. 6 (gc3: 98), ocioso 21 % (b3: 25 %), trading neto
+    +263 USDT (b3: +232). Pero no cambia el BTC final, y su mediana queda bajo el p90 del placebo.
+- `grinf` (EXPLORATORIO, 5.º intento, regla del usuario del 09/11, fijada antes de correr): gr3 SIN
+  límite de ciclos. El capital de los depósitos se queda en el bot y crece con el 90 % de la
+  ganancia; a holding van sólo el 10 % de la ganancia y el BTC de los atrapados reemplazados
+  (por depósito, por el 4.º, por B o por el grupo más barato). Lo que sobra del depósito después
+  de cubrir atrapados agranda el bot (A o B, como gr3). Los slots crecen, así que cubrir a un
+  atrapado cuesta cada vez más: se mide cuántas veces el depósito no alcanza.
+  `binf` (referencia, no decide): b3 sin límite de ciclos, para separar el efecto de los ciclos
+  del de los grupos. Mismo criterio de decisión de grinf contra b3.
+  - RESULTADO grinf: NO PASA, muy lejos (−9,15 % contra el DCA; −7,95 pp contra b3, gana en 0 % de 200).
+    El bot llega a tener el 64 % de lo depositado (22.159 de 34.742 USDT) en vez de pasarlo a BTC; el
+    slot más grande llega a 6.638 USDT y los atrapados a 19.429, que los depósitos (≤ 900/mes) no
+    cubren: el grupo más barato pasa a holding 25 veces. Trading neto +3.424 USDT, pero en BTC
+    pierde. binf (sin grupos) es peor: −18,86 %. El límite de 3 ciclos es lo que protege el BTC.
+
 Uso: python3 scripts/btc_rangos_lotes_sim.py [--procesos 8] [--semillas 200] [--prueba] [--mensual 3]
+     [--variantes actual,b3,gp3]
 """
 from __future__ import annotations
 
@@ -77,6 +160,246 @@ _spec.loader.exec_module(v04)
 rr, mm = v04.rr, v04.mm
 ml = v04.bt._cargar("btc_rangos_lotes")  # el motor de lotes, el mismo del papel y del real
 MotorLotes, PERM = ml.MotorLotes, ml.PERM
+
+
+class MotorGrupos(MotorLotes):
+    """`gp`: un depósito que encuentra abierto algún slot de A abre su propio grupo de 3 slots
+    (índices 4+), que hacen sus ciclos y pasan a holding con su ganancia. Ver el docstring."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.grupos: list = []      # índices de los slots de cada grupo paralelo
+        self.libre_desde: list = [pd.Timestamp.min] * ml.N_SLOTS
+        self.max_grupos = 0
+        self.st["grupos"] = 0
+
+    def _indices(self):
+        return [0, 1, 2] + [i for g in self.grupos for i in g]
+
+    def _grupo_terminado(self, g) -> bool:
+        return all(not self.slots[i].abierto and not self.tr[i] and not self.esp[i] for i in g)
+
+    def _nuevo_grupo(self, t: pd.Timestamp) -> list:
+        g = next((g for g in self.grupos if self._grupo_terminado(g)), None)
+        if g is None:
+            base = len(self.slots)
+            for _ in range(3):
+                self.slots.append(mm.Slot(nominal=0.0))
+                self.tr.append([])
+                self.esp.append([])
+                self.atrapado.append(False)
+                self.libre_desde.append(t)
+            g = [base, base + 1, base + 2]
+            self.grupos.append(g)
+        for i in g:
+            self.libre_desde[i] = t
+        return g
+
+    def _atrapados(self):
+        return sorted((i for i in self._indices() if self.atrapado[i]), key=lambda i: self.slots[i].costo)
+
+    def marcar_atrapados(self, t_cierre: pd.Timestamp, c: float):
+        for i in self._indices():
+            s = self.slots[i]
+            if s.abierto and not self.atrapado[i] and (
+                    c <= s.entrada * (1 - self.caida) or t_cierre - s.desde >= pd.Timedelta(days=self.dias)):
+                self.atrapado[i] = True
+                self.st["n_atrapadas"] += 1
+
+    def asignar(self, usdt: float, lote: int, t: pd.Timestamp, precio: float, t0: pd.Timestamp, p0: float):
+        resto = usdt
+        for i in self._atrapados():
+            costo = self.slots[i].costo
+            if resto + 1e-9 >= costo:
+                self._reemplazar(i, [{"lote": lote, "usdt": costo, "ciclos": 0, "t0": t0, "p0": p0}], t, precio,
+                                 "deposito")
+                resto -= costo
+        if resto <= 1e-9:
+            return
+        tramo = {"lote": lote, "usdt": resto / 3, "ciclos": 0, "t0": t0, "p0": p0}
+        if not any(self.slots[k].abierto for k in range(3)):
+            self._tercios({**tramo, "usdt": resto})
+            return
+        for i in self._nuevo_grupo(t):
+            self._add(i, dict(tramo))
+        self.st["grupos"] += 1
+        self.max_grupos = max(self.max_grupos, sum(not self._grupo_terminado(g) for g in self.grupos))
+
+    def _reemplazar(self, i: int, nuevos: list, t: pd.Timestamp, precio: float, via: str):
+        super()._reemplazar(i, nuevos, t, precio, via)
+        self.libre_desde[i] = t
+
+    def cerrar_con_fill(self, i: int, t: pd.Timestamp, neto: float, precio: float, motivo: str):
+        self.libre_desde[i] = t
+        if i < ml.N_SLOTS:
+            return super().cerrar_con_fill(i, t, neto, precio, motivo)
+        s = self.slots[i]
+        ganancia = neto - s.costo
+        queda = ganancia * ml.REINV if ganancia > 0 else ganancia  # en el slot; el 10 % a holding
+        base = sum(x["usdt"] for x in self.tr[i])
+        quedan = []
+        for x in self.tr[i]:
+            x["usdt"] += queda * x["usdt"] / base
+            x["ciclos"] += 1
+            if x["ciclos"] >= self.max_ciclos:
+                self.pend_holding += x["usdt"]
+                self.st["usdt_sale_ciclos"] += x["usdt"]
+                self.dias_4_ciclos.append((t - x["t0"]).total_seconds() / 86400)
+            else:
+                quedan.append(x)
+        self.operaciones.append({"slot": i + 1, "entrada_t": s.desde, "salida_t": t, "entrada": s.entrada,
+                                 "salida": precio, "qty": s.qty, "costo": s.costo, "neto": neto,
+                                 "ganancia": ganancia, "motivo": motivo})
+        self.st["realizado"] += ganancia
+        self.st["ventas"] += 1
+        self.st["ventas_grupos"] = self.st.get("ventas_grupos", 0) + 1
+        if ganancia > 0:
+            self.reserva += ganancia - queda
+        s.abierto, s.qty, s.costo, s.armado = False, 0.0, 0.0, False
+        self.atrapado[i] = False
+        self.tr[i], espera = quedan, self.esp[i]
+        self.esp[i] = []
+        for x in espera:
+            self._add(i, x)
+        self._sync(i)
+
+    def _senales(self, t_sig: pd.Timestamp, c: float, senal: bool):
+        self.pendientes = []
+        if not senal or self.ultimo_dia_entrada == (t_sig + pd.Timedelta(hours=1)).strftime("%Y-%m-%d"):
+            return
+        libres = [i for i, s in enumerate(self.slots) if not s.abierto and s.nominal >= self.cfg.min_orden]
+        if libres:
+            self.pendientes = [min(libres, key=lambda i: (self.libre_desde[i], i))]
+
+    def caja(self) -> float:
+        return (sum(x["usdt"] for i, s in enumerate(self.slots) if not s.abierto for x in self.tr[i])
+                + sum(x["usdt"] for e in self.esp for x in e) + self.pend_holding + self.reserva
+                + sum(r[0] for r in self.reserva_filtro))
+
+
+class MotorCascada(MotorLotes):
+    """`gc`: grupos en cascada; los atrapados esperan su TP y lo nuevo va al primer grupo libre."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.grupos: list = [[0, 1, 2]]
+        self.grupo_de: dict = {0: 0, 1: 0, 2: 0}
+        self.dia_grupo: dict = {}
+        self.max_grupos = 1
+        self.max_atrapados = 0
+        self.dias_atrapado: list = []
+        self.st["grupos"] = 1
+
+    def _indices(self):
+        return [i for g in self.grupos for i in g]
+
+    def _activo(self) -> list:
+        for g in self.grupos:
+            if not any(self.atrapado[i] for i in g):
+                return g
+        base = len(self.slots)
+        for k in range(3):
+            self.slots.append(mm.Slot(nominal=0.0))
+            self.tr.append([])
+            self.esp.append([])
+            self.atrapado.append(False)
+            self.grupo_de[base + k] = len(self.grupos)
+        self.grupos.append([base, base + 1, base + 2])
+        self.st["grupos"] += 1
+        self.max_grupos = max(self.max_grupos, len(self.grupos))
+        return self.grupos[-1]
+
+    def _repartir(self, g: list, tramo: dict):
+        for k in g:
+            MotorLotes._add(self, k, {**tramo, "usdt": tramo["usdt"] / 3})
+
+    def _add(self, i: int, tramo: dict):
+        if self.atrapado[i]:  # nada espera detrás de un atrapado: va al grupo activo
+            self._repartir(self._activo(), tramo)
+        else:
+            super()._add(i, tramo)
+
+    def _tercios(self, tramo: dict):
+        self._repartir(self.grupos[self._g_tercios], tramo)
+
+    def asignar(self, usdt: float, lote: int, t: pd.Timestamp, precio: float, t0: pd.Timestamp, p0: float):
+        self._repartir(self._activo(), {"lote": lote, "usdt": usdt, "ciclos": 0, "t0": t0, "p0": p0})
+
+    def cerrar_con_fill(self, i: int, t: pd.Timestamp, neto: float, precio: float, motivo: str):
+        if self.atrapado[i]:
+            self.dias_atrapado.append((t - self.slots[i].desde).total_seconds() / 86400)
+        self._g_tercios = self.grupo_de[i]
+        super().cerrar_con_fill(i, t, neto, precio, motivo)
+
+    def marcar_atrapados(self, t_cierre: pd.Timestamp, c: float):
+        nuevos = []
+        for i in self._indices():
+            s = self.slots[i]
+            if s.abierto and not self.atrapado[i] and (
+                    c <= s.entrada * (1 - self.caida) or t_cierre - s.desde >= pd.Timedelta(days=self.dias)):
+                self.atrapado[i] = True
+                self.st["n_atrapadas"] += 1
+                nuevos.append(i)
+        for i in nuevos:
+            espera, self.esp[i] = self.esp[i], []
+            for x in espera:
+                self._add(i, x)
+        self.max_atrapados = max(self.max_atrapados, sum(self.atrapado))
+
+    def entrar_con_fill(self, i: int, t: pd.Timestamp, costo: float, qty: float, fill: float):
+        super().entrar_con_fill(i, t, costo, qty, fill)
+        self.dia_grupo[self.grupo_de[i]] = t.strftime("%Y-%m-%d")
+
+    def _senales(self, t_sig: pd.Timestamp, c: float, senal: bool):
+        self.pendientes = []
+        if not senal:
+            return
+        dia = (t_sig + pd.Timedelta(hours=1)).strftime("%Y-%m-%d")
+        for n, g in enumerate(self.grupos):
+            if self.dia_grupo.get(n) == dia:
+                continue
+            libre = next((i for i in g if not self.slots[i].abierto and self.slots[i].nominal >= self.cfg.min_orden),
+                         None)
+            if libre is not None:
+                self.pendientes.append(libre)
+
+    def caja(self) -> float:
+        return MotorGrupos.caja(self)
+
+
+class MotorGruposIndep(MotorGrupos):
+    """`gpi`: como `gp`, pero cada grupo tiene su propio límite de 1 compra por día."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.dia_grupo: dict = {}
+
+    @staticmethod
+    def _grupo_de(i: int) -> int:
+        return -1 if i < ml.N_SLOTS else (i - ml.N_SLOTS) // 3
+
+    def entrar_con_fill(self, i: int, t: pd.Timestamp, costo: float, qty: float, fill: float):
+        super().entrar_con_fill(i, t, costo, qty, fill)
+        self.dia_grupo[self._grupo_de(i)] = t.strftime("%Y-%m-%d")
+
+    def _senales(self, t_sig: pd.Timestamp, c: float, senal: bool):
+        self.pendientes = []
+        if not senal:
+            return
+        dia = (t_sig + pd.Timedelta(hours=1)).strftime("%Y-%m-%d")
+        mejor: dict = {}
+        for i, s in enumerate(self.slots):
+            g = self._grupo_de(i)
+            if s.abierto or s.nominal < self.cfg.min_orden or self.dia_grupo.get(g) == dia:
+                continue
+            if g not in mejor or (self.libre_desde[i], i) < (self.libre_desde[mejor[g]], mejor[g]):
+                mejor[g] = i
+        self.pendientes = sorted(mejor.values())
+
+
+# `gr`: el motor del real (`pkg/btc_rangos_lotes.MotorAB`), para que la simulación y el bot corran lo mismo
+MotorReemplazo = ml.MotorAB
+
 
 ENTRADA, SALIDA = "E4_0.5", "S4_0.75"
 MAX_CICLOS = 4  # el default del laboratorio; el real usa 3 (`ciclos_por_lote`)
@@ -139,9 +462,9 @@ def _fin_de_ciclo(index: pd.DatetimeIndex) -> np.ndarray:
 
 def correr_lotes(sl: pd.DataFrame, sen: np.ndarray, atr_prev: np.ndarray, rango_prev: np.ndarray, deps: dict,
                  max_ciclos: float = MAX_CICLOS, atrapar: bool = True, espera_cuenta: bool = False,
-                 regimen: np.ndarray | None = None) -> tuple[MotorLotes, list]:
+                 regimen: np.ndarray | None = None, clase=MotorLotes) -> tuple[MotorLotes, list]:
     cfg = ml.config(salida=SALIDA)
-    m = MotorLotes(cfg, max_ciclos=max_ciclos, atrapar=atrapar, espera_cuenta=espera_cuenta)
+    m = clase(cfg, max_ciclos=max_ciclos, atrapar=atrapar, espera_cuenta=espera_cuenta)
     o_, h_, l_, c_ = (sl[k].to_numpy() for k in ("open", "high", "low", "close"))
     fin = _fin_de_ciclo(sl.index)
     fotos = []
@@ -213,7 +536,7 @@ def correr(args) -> dict:
             out["fotos"] = r["fotos"]
         return out
     sen = _SEN
-    if modo.startswith("placebo_b"):
+    if modo.startswith(("placebo_b", "placebo_gp", "placebo_gc", "placebo_gr")):
         p = _SEN.loc[sl.index].mean()
         sen = pd.Series(np.random.default_rng(10_000 + semilla).random(len(_V)) < p, index=_V.index)
     sen_a = sen.reindex(sl.index).fillna(False).to_numpy()
@@ -237,8 +560,12 @@ def correr(args) -> dict:
         out["ventaja_pct"] = (out["bot_btc"] / out["bench_btc"] - 1) * 100
         return out
     filtro = "fb" in modo
-    m, fotos = correr_lotes(sl, sen_a, atr_prev, rango_prev, cal["deps"], max_ciclos=int(modo[-1]),
-                            espera_cuenta=True, regimen=reg_a if filtro else None)
+    m, fotos = correr_lotes(sl, sen_a, atr_prev, rango_prev, cal["deps"],
+                            max_ciclos=np.inf if modo.endswith("inf") else int(modo[-1]),
+                            espera_cuenta=True, regimen=reg_a if filtro else None,
+                            clase=(MotorReemplazo if "gr" in modo else MotorCascada if "gc" in modo
+                                   else MotorGruposIndep if "gpi" in modo
+                                   else MotorGrupos if "gp" in modo else MotorLotes))
     err = m.conservacion()
     if abs(err) > 1e-6 * max(m.st["depositado"], 1.0):
         raise AssertionError(f"conservación rota en {periodo}/{semilla}/{modo}: {err}")
@@ -253,7 +580,13 @@ def correr(args) -> dict:
                 "ocioso_pct": st["ocioso"] / st["total"] * 100 if st["total"] else np.nan,
                 "atr_usdt": st["atr_usdt"],
                 "atr_vs_dep_pct": (st["atr_btc_bot"] / st["atr_btc_dca"] - 1) * 100 if st["atr_btc_dca"] else np.nan,
-                "atrapados_fin": sum(m.atrapado), "caja_fin": m.caja()})
+                "atrapados_fin": sum(m.atrapado), "caja_fin": m.caja(),
+                "grupos": st.get("grupos", 0), "max_grupos": getattr(m, "max_grupos", 0),
+                "ventas_grupos": st.get("ventas_grupos", 0), "max_atrapados": getattr(m, "max_atrapados", 0),
+                "dias_atrapado_mediana": float(np.median(m.dias_atrapado)) if getattr(m, "dias_atrapado", None)
+                else np.nan,
+                "dias_atrapado_max": max(m.dias_atrapado) if getattr(m, "dias_atrapado", None) else np.nan,
+                **{k: st.get(k, 0) for k in ("reemplazos_grupo", "reemplazos_grupo_barato", "grupo_a_holding")}})
     out["ventaja_pct"] = (out["bot_btc"] / out["bench_btc"] - 1) * 100
     if periodo == "continuo" and not modo.startswith("placebo"):
         out["fotos"] = fotos
@@ -390,11 +723,143 @@ def prueba() -> None:
     assert m1.valor_btc(p) == m2.valor_btc(p) and len(m1.operaciones) == len(m2.operaciones)
     print(f"✔ fb4 con régimen siempre COMPRA = b4 ({len(m1.operaciones)} operaciones)")
 
+    # 6) grupo paralelo: 300 llenan A en 3 días sin TP; 150 llegan con A abierto y abren 3 slots
+    #    de 50; desde el día 7 se toca el TP cada día; los 3 últimos días sin señal, para cerrar todo
+    v = _velas_sinteticas(40, tocar_tp=False)
+    v.loc[(v.index.hour == 12) & (v.index >= v.index[0] + pd.Timedelta(days=7)), "high"] = 102.0
+    sen = (v.index.hour == 0) & (v.index < v.index[-1] - pd.Timedelta(days=3))
+    sin_atr, rg = np.full(len(v), np.nan), np.full(len(v), 0.02)
+    m, _ = correr_lotes(v, sen, sin_atr, rg, {0: [(300.0, 0)], 80: [(150.0, 1)]}, max_ciclos=3, espera_cuenta=True,
+                        clase=MotorGrupos)
+    assert m.grupos == [[4, 5, 6]] and m.st["grupos"] == 1 and m.max_grupos == 1, (m.grupos, m.st)
+    ops = pd.DataFrame(m.operaciones)
+    assert list(ops["slot"].iloc[:6]) == [1, 2, 3, 5, 6, 7], ops["slot"].tolist()  # 5-7 = índices 4-6
+    assert (ops["slot"] >= 5).sum() == 9 == m.st["ventas_grupos"], "3 ciclos por cada slot del grupo"
+    assert not any(s.abierto for s in m.slots) and not any(m.tr[i] or m.esp[i] for i in (4, 5, 6))
+    gan_b = ops.loc[ops["slot"] >= 5, "ganancia"].sum()
+    gan_a = ops.loc[ops["slot"] <= 3, "ganancia"].sum()
+    assert abs(m.st["usdt_sale_ciclos"] - (300 + 150 + 0.9 * gan_b)) < 1e-9, "B pasa a holding con su 90 %"
+    perm_a = sum(x["usdt"] for i in range(3) for x in m.tr[i] if x["lote"] == PERM)
+    assert abs(perm_a - 0.9 * gan_a) < 1e-9, "la ganancia de A sigue en A; la de B no entra"
+    assert abs(m.conservacion()) < 1e-9
+    print(f"✔ grupo paralelo: 150 con A abierto abren 3 slots, hacen 9 ventas y pasan a holding con su 90 % "
+          f"({gan_b:.2f} USDT de ganancia)")
+
+    # 7) con A atrapado entero, el depósito reemplaza primero; el resto va a A, que quedó libre
+    v = _velas_sinteticas(6, tocar_tp=False)
+    v.iloc[75:, :] = 88.0
+    sen = (v.index.hour == 0) & (v.index < v.index[0] + pd.Timedelta(days=3))
+    m, _ = correr_lotes(v, sen, sin_atr[:len(v)], rg[:len(v)], {0: [(300.0, 0)], 90: [(400.0, 1)]}, max_ciclos=3,
+                        espera_cuenta=True, clase=MotorGrupos)
+    assert m.st["reemplazos_deposito"] == 3 and not m.grupos, (m.st, m.grupos)
+    assert abs(m.holding_btc - 3 * mm._redondear(100 * (1 - com) / fill)) < 1e-12
+    assert abs(m.conservacion()) < 1e-9
+    print("✔ grupos con A atrapado: 400 reemplazan a los 3 (300) y los 100 restantes van en tercios a A")
+
+    # 8) límite por grupo: A1 abre el día 0; 150 llegan con A1 abierto; el día 1 compran A2 y B1 a la vez
+    v = _velas_sinteticas(4, tocar_tp=False)
+    sen = (v.index.hour == 0)
+    for clase, abiertos in ((MotorGrupos, [0, 1]), (MotorGruposIndep, [0, 1, 4])):
+        m, _ = correr_lotes(v.iloc[:26], sen[:26], sin_atr[:26], rg[:26], {0: [(300.0, 0)], 5: [(150.0, 1)]},
+                            max_ciclos=3, espera_cuenta=True, clase=clase)
+        assert [i for i, s in enumerate(m.slots) if s.abierto] == abiertos, (clase.__name__, m.slots)
+        assert abs(m.conservacion()) < 1e-9
+    print("✔ gpi: cada grupo tiene su compra diaria (el día 1 entran A2 y B1; con gp sólo A2)")
+
+    # 9) cascada: A abre en 3 días a 100; 90 llegan con A abierto y esperan en tercios; cae a 88 y A se
+    #    atrapa: los 90 se mudan a B; 150 más van a B (no reemplazan); B compra 1 por día; vuelve a
+    #    100 con el TP tocado: A y B venden; 60 nuevos vuelven a A
+    v = _velas_sinteticas(12, tocar_tp=False)
+    v.iloc[75:150, :] = 88.0
+    v.iloc[160, v.columns.get_loc("high")] = 102.0
+    sen = (v.index.hour == 0)
+    sin_atr, rg = np.full(len(v), np.nan), np.full(len(v), 0.02)
+    deps = {0: [(300.0, 0)], 60: [(90.0, 1)], 90: [(150.0, 2)], 170: [(60.0, 3)]}
+    m, _ = correr_lotes(v.iloc[:96], sen[:96], sin_atr[:96], rg[:96], deps, max_ciclos=3, espera_cuenta=True,
+                        clase=MotorCascada)
+    assert m.grupos == [[0, 1, 2], [4, 5, 6]] and all(m.atrapado[:3]) and m.holding_btc == 0, (m.grupos, m.atrapado)
+    assert not any(m.esp[i] for i in range(3))
+    assert [round(sum(x["usdt"] for x in m.tr[i]), 9) for i in (4, 5, 6)] == [80.0] * 3, m.tr[4:]
+    m, _ = correr_lotes(v.iloc[:150], sen[:150], sin_atr[:150], rg[:150], deps, max_ciclos=3, espera_cuenta=True,
+                        clase=MotorCascada)
+    abiertos = [s.desde.day for s in m.slots[4:7]]
+    assert all(m.slots[i].abierto for i in (4, 5, 6)) and len(set(abiertos)) == 3, abiertos
+    m, _ = correr_lotes(v, sen, sin_atr, rg, deps, max_ciclos=3, espera_cuenta=True, clase=MotorCascada)
+    ops = pd.DataFrame(m.operaciones)
+    assert set(ops["slot"].iloc[:6]) == {1, 2, 3, 5, 6, 7} and m.st["reemplazos_deposito"] == 0, ops
+    assert any(x["lote"] == 3 for i in range(3) for x in m.tr[i] + m.esp[i]), "el depósito vuelve a A"
+    assert not any(x["lote"] == 3 for i in (4, 5, 6) for x in m.tr[i] + m.esp[i])
+    assert len(m.grupos) == 2 and abs(m.conservacion()) < 1e-9
+    print("✔ cascada: A atrapado → lo que esperaba y lo nuevo van a B, sin reemplazos; A se destraba y recibe lo nuevo")
+
+    # 10) gr: A abierto sin atrapar → 450 abren B (150 por slot, sin señal no compra); A cae −12 % y
+    #     se atrapa; cada slot libre de B cubre a uno de A: BTC de A a holding, los tramos se mudan
+    q100 = mm._redondear(100 * (1 - com) / fill)
+    v = _velas_sinteticas(8, tocar_tp=False)
+    v.iloc[100:, :] = 88.0
+    sen = (v.index.hour == 0) & (v.index < v.index[0] + pd.Timedelta(days=3))
+    deps = {0: [(300.0, 0)], 80: [(450.0, 1)]}
+    m, _ = correr_lotes(v.iloc[:100], sen[:100], sin_atr[:100], rg[:100], deps, max_ciclos=3, espera_cuenta=True,
+                        clase=MotorReemplazo)
+    assert m.st["grupos"] == 1 and [round(sum(x["usdt"] for x in m.tr[i]), 9) for i in (4, 5, 6)] == [150.0] * 3
+    m, _ = correr_lotes(v, sen, sin_atr[:len(v)], rg[:len(v)], deps, max_ciclos=3, espera_cuenta=True,
+                        clase=MotorReemplazo)
+    assert m.st["reemplazos_grupo"] == 3 and not any(m.atrapado) and abs(m.holding_btc - 3 * q100) < 1e-12, m.st
+    assert not any(m.tr[i] for i in (4, 5, 6)) and all(m.tr[i][0]["lote"] == 1 for i in range(3)), m.tr
+    assert abs(m.conservacion()) < 1e-9
+    print("✔ gr: con A abierto, 450 abren B; A se atrapa y B lo cubre (3 reemplazos, BTC de A a holding)")
+
+    # 11) gr: B hace sus 3 ciclos; su capital va a holding y su ganancia a A
+    v = _velas_sinteticas(40, tocar_tp=False)
+    v.loc[(v.index.hour == 12) & (v.index >= v.index[0] + pd.Timedelta(days=7)), "high"] = 102.0
+    sen = (v.index.hour == 0) & (v.index < v.index[-1] - pd.Timedelta(days=3))
+    m, _ = correr_lotes(v, sen, np.full(len(v), np.nan), np.full(len(v), 0.02), {0: [(300.0, 0)], 80: [(150.0, 1)]},
+                        max_ciclos=3, espera_cuenta=True, clase=MotorReemplazo)
+    ops = pd.DataFrame(m.operaciones)
+    assert (ops["slot"] >= 5).sum() == 9 and not any(m.tr[i] or m.esp[i] for i in (4, 5, 6)), ops["slot"].tolist()
+    assert abs(m.st["usdt_sale_ciclos"] - 450.0) < 1e-9, "a holding va sólo el capital de los lotes"
+    perm_a = sum(x["usdt"] for i in range(4) for x in m.tr[i] + m.esp[i] if x["lote"] == PERM)
+    assert abs(perm_a - 0.9 * ops["ganancia"].sum()) < 1e-9, "toda la ganancia reinvertida termina en A"
+    assert abs(m.conservacion()) < 1e-9
+    print(f"✔ gr: B vende 9 veces, su capital (150) va a holding y su ganancia a A ({perm_a:.2f} USDT en A)")
+    m, _ = correr_lotes(v, sen, np.full(len(v), np.nan), np.full(len(v), 0.02), {0: [(300.0, 0)], 80: [(150.0, 1)]},
+                        max_ciclos=np.inf, espera_cuenta=True, clase=MotorReemplazo)
+    ops = pd.DataFrame(m.operaciones)
+    en_b = sum(x["usdt"] for i in (4, 5, 6) for x in m.tr[i])
+    gan_b = ops.loc[ops["slot"] >= 5, "ganancia"].sum()
+    assert m.st["usdt_sale_ciclos"] == 0 and abs(en_b - (150 + 0.9 * gan_b)) < 1e-9, (m.st, en_b)
+    assert abs(m.conservacion()) < 1e-9
+    print(f"✔ grinf: sin límite de ciclos nada sale a holding por ciclos; B crece con su 90 % ({en_b:.2f} USDT)")
+
+    # 12) gr: A y B atrapados y 20 no cubren a nadie → el grupo más barato (B, 90 contra 300) a holding
+    v = _velas_sinteticas(10, tocar_tp=False)
+    v.iloc[170:, :] = 88.0
+    sen = (v.index.hour == 0) & (v.index < v.index[0] + pd.Timedelta(days=7))
+    m, _ = correr_lotes(v, sen, sin_atr[:len(v)], rg[:len(v)], {0: [(300.0, 0)], 80: [(90.0, 1)], 180: [(20.0, 2)]},
+                        max_ciclos=3, espera_cuenta=True, clase=MotorReemplazo)
+    q30 = mm._redondear(30 * (1 - com) / fill)
+    assert m.st["grupo_a_holding"] == 1 and m.st["reemplazos_grupo_barato"] == 3, m.st
+    assert all(m.atrapado[:3]) and not any(m.atrapado[4:7]) and abs(m.holding_btc - 3 * q30) < 1e-12
+    assert [round(sum(x["usdt"] for x in m.tr[i]), 9) for i in (4, 5, 6)] == [round(20 / 3, 9)] * 3
+    assert abs(m.conservacion()) < 1e-9
+    print("✔ gr: A y B atrapados y el depósito no cubre → B (el más barato) pasa a holding y recibe los 20")
+
+    # 13) gr: A atrapado sin B; 50 no cubren → 4.º slot; con 60 más (110) reemplaza a uno de A
+    v = _velas_sinteticas(8, tocar_tp=False)
+    v.iloc[100:, :] = 88.0
+    sen = (v.index.hour == 0) & (v.index < v.index[0] + pd.Timedelta(days=3))
+    m, _ = correr_lotes(v, sen, sin_atr[:len(v)], rg[:len(v)], {0: [(300.0, 0)], 120: [(50.0, 1)], 130: [(60.0, 2)]},
+                        max_ciclos=3, espera_cuenta=True, clase=MotorReemplazo)
+    assert m.st["reemplazos_4"] == 1 and sum(m.atrapado) == 2 and m.st["grupos"] == 0, m.st
+    assert abs(m.holding_btc - q100) < 1e-12 and abs(m.conservacion()) < 1e-9
+    print("✔ gr: sin B, el depósito que no cubre va al 4.º slot y con el siguiente reemplaza al atrapado")
+
 
 # --- informe ------------------------------------------------------------------------
 VARIANTES = {"actual": None, "b1": "placebo_b1", "b2": "placebo_b2", "b3": "placebo_b3", "b4": "placebo_b4",
              "fb1": "placebo_r_fb1", "fb2": "placebo_r_fb2", "fb4": "placebo_r_fb4",
-             "dca_filtro": "placebo_r_dca_filtro"}
+             "dca_filtro": "placebo_r_dca_filtro", "gp3": "placebo_gp3", "gpi3": "placebo_gpi3", "gc3": "placebo_gc3",
+             "gr3": "placebo_gr3", "grinf": "placebo_grinf", "binf": "placebo_binf"}
 
 
 def _q(s: pd.Series) -> str:
@@ -413,10 +878,10 @@ def _concentracion(d: pd.DataFrame) -> float:
     return float(np.nanmedian(conc)) if conc else np.nan
 
 
-def informe(df: pd.DataFrame) -> None:
+def informe(df: pd.DataFrame, variantes: dict = VARIANTES) -> None:
     tramos = ["2021-2023", "2024-2026"]
     filas = []
-    for var, plac in VARIANTES.items():
+    for var, plac in variantes.items():
         g = lambda periodo, modo=var: df[(df.periodo == periodo) & (df.modo == modo)]
         cont = g("continuo")
         fila = {"variante": var, "continuo": _q(cont["ventaja_pct"]), "gana_cont": (cont["ventaja_pct"] > 0).mean()}
@@ -445,7 +910,7 @@ def informe(df: pd.DataFrame) -> None:
     print(pd.DataFrame(filas).set_index("variante").to_string())
 
     print("\nDetalle del continuo 2021-2026 (medianas):")
-    for var in VARIANTES:
+    for var in variantes:
         d = df[(df.periodo == "continuo") & (df.modo == var)]
         if var == "dca_filtro":
             print(f"  {var:10} USDT esperando {d['ocioso_pct'].median():.0f} % del tiempo-dinero · "
@@ -457,8 +922,34 @@ def informe(df: pd.DataFrame) -> None:
         if var != "actual":
             linea += (f" · ocioso {d['ocioso_pct'].median():.0f} % · atrapadas contra el día del depósito "
                       f"{d['atr_vs_dep_pct'].median():+.1f} % de BTC ({d['atr_usdt'].median():,.0f} USDT)")
+        if var.startswith("gp"):
+            linea += (f" · grupos abiertos {d['grupos'].median():.0f}, a la vez máx. {d['max_grupos'].median():.0f} "
+                      f"(peor calendario {d['max_grupos'].max():.0f}) · ventas en grupos {d['ventas_grupos'].median():.0f}")
+        if var.startswith("gc"):
+            linea += (f" · grupos {d['grupos'].median():.0f} (peor calendario {d['grupos'].max():.0f}) · slots atrapados a "
+                      f"la vez máx. {d['max_atrapados'].median():.0f} · un atrapado espera su TP {d['dias_atrapado_mediana'].median():.0f} "
+                      f"días (mediana), el peor {d['dias_atrapado_max'].median():.0f} · atrapados abiertos al final "
+                      f"{d['atrapados_fin'].median():.0f} con latente {d['latente_fin'].median():+,.0f} USDT")
+        if var.startswith("gr"):
+            linea += (f" · B abierto {d['grupos'].median():.0f} veces · atrapados a la vez máx. {d['max_atrapados'].median():.0f} · "
+                      f"reemplazos: por depósito {d['reemplazos_deposito'].median():.0f}, por el 4.º {d['reemplazos_4'].median():.0f}, "
+                      f"por B {d['reemplazos_grupo'].median():.0f}, grupo más barato a holding {d['grupo_a_holding'].median():.0f} veces "
+                      f"({d['reemplazos_grupo_barato'].median():.0f} slots)")
         print(linea)
+    for gp in [v for v in variantes if v.startswith(("gp", "gc", "gr")) and "b3" in variantes]:
+        print(f"\nDECISIÓN {gp} − b3 (diferencia pareada de la ventaja contra el DCA, mismo calendario, puntos %):")
+        pasa = True
+        for periodo in ["continuo"] + tramos:
+            a = df[(df.periodo == periodo) & (df.modo == gp)].set_index("semilla")["ventaja_pct"]
+            b = df[(df.periodo == periodo) & (df.modo == "b3")].set_index("semilla")["ventaja_pct"]
+            dif = (a - b).dropna()
+            if periodo in tramos:
+                pasa &= dif.median() > 0
+            print(f"  {periodo:10} {_q(dif)} · {gp} gana en {(dif > 0).mean():.0%} de {len(dif)} calendarios")
+        print(f"  → {'PASA' if pasa else 'NO PASA'} (mediana > 0 en 2021-2023 y en 2024-2026)")
     d = df[(df.modo == "dca_filtro") & df.periodo.str.startswith("d_")]
+    if d.empty:
+        return
     print("\nFiltro sin bot con velas diarias (mediana, % de calendarios que gana):")
     for periodo, g in d.groupby("periodo", sort=False):
         print(f"  {periodo}: {_q(g['ventaja_pct'])} · gana en {(g['ventaja_pct'] > 0).mean():.0%}")
@@ -473,7 +964,9 @@ def main() -> None:
     ap.add_argument("--semillas", type=int, default=200)
     ap.add_argument("--prueba", action="store_true")
     ap.add_argument("--mensual", type=int, metavar="CICLOS", help="neto mes a mes con el corte del real")
+    ap.add_argument("--variantes", help="sólo estas, separadas por coma (p. ej. actual,b3,gp3)")
     args = ap.parse_args()
+    variantes = {k: VARIANTES[k] for k in args.variantes.split(",")} if args.variantes else VARIANTES
     if args.prueba:
         prueba()
         return
@@ -484,15 +977,17 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     n_plac = min(N_PLACEBO, args.semillas)
-    tareas = [(p, s, m) for p in PERIODOS for s in range(args.semillas) for m in VARIANTES]
-    tareas += [(p, s, pl) for p in PERIODOS for s in range(n_plac) for pl in VARIANTES.values() if pl]
-    tareas += [(p, s, "dca_filtro") for p in PERIODOS_D for s in range(args.semillas)]
-    tareas += [(p, s, "placebo_r_dca_filtro") for p in PERIODOS_D for s in range(n_plac)]
+    tareas = [(p, s, m) for p in PERIODOS for s in range(args.semillas) for m in variantes]
+    tareas += [(p, s, pl) for p in PERIODOS for s in range(n_plac) for pl in variantes.values() if pl]
+    if "dca_filtro" in variantes:
+        tareas += [(p, s, "dca_filtro") for p in PERIODOS_D for s in range(args.semillas)]
+        tareas += [(p, s, "placebo_r_dca_filtro") for p in PERIODOS_D for s in range(n_plac)]
     with Pool(args.procesos, initializer=_init) as pool:
         df = pd.DataFrame(pool.map(correr, tareas, chunksize=4))
-    df.drop(columns="fotos").to_csv(OUT / "mejoras.csv", index=False)
-    print(f"{len(tareas)} corridas en {time.time() - t0:.0f} s → {OUT / 'mejoras.csv'}")
-    informe(df)
+    salida = OUT / ("mejoras.csv" if variantes is VARIANTES else f"variantes_{'_'.join(variantes)}.csv")
+    df.drop(columns="fotos").to_csv(salida, index=False)
+    print(f"{len(tareas)} corridas en {time.time() - t0:.0f} s → {salida}")
+    informe(df, variantes)
 
 
 if __name__ == "__main__":

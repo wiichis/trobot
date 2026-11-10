@@ -59,7 +59,8 @@ def main() -> None:
     leer = lambda f: pd.read_csv(f) if f.exists() else pd.DataFrame()
     ops, meses, ordenes, eq, deps = (leer(real / f) for f in ("operaciones.csv", "mensual.csv", "ordenes.csv",
                                                                "equity.csv", "depositos.csv"))
-    print(f"Real desde {est['inicio'][:16]}, lotes desde {est.get('inicio_lotes', '—')[:16]} · "
+    print(f"Real desde {est['inicio'][:16]}, lotes desde {est.get('inicio_lotes', '—')[:16]}"
+          f"{', grupos A y B desde ' + est['inicio_ab'][:16] if est.get('inicio_ab') else ''} · "
           f"pausa: {est.get('pausa') or 'no'}")
 
     print("\n1) EJECUCIÓN")
