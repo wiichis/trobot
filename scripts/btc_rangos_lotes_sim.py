@@ -135,6 +135,34 @@ BTC, haga sus ciclos y pase a holding aunque los 3 slots estén abiertos, en vez
     cubren: el grupo más barato pasa a holding 25 veces. Trading neto +3.424 USDT, pero en BTC
     pierde. binf (sin grupos) es peor: −18,86 %. El límite de 3 ciclos es lo que protege el BTC.
 
+CAPITAL OBJETIVO (10/11/2026), fijado antes de correr (plan aprobado por el usuario; objetivo del
+usuario: más ingreso en USDT, el depósito espera la señal y el atrapado espera un depósito):
+- Diagnóstico previo (exploratorio, 40 calendarios): con costos en cero `b3` empata con el DCA
+  (+0,03 %); el ingreso neto es ~6-8 % anual del capital que opera en b3, gr3 y 6 ciclos, y lo que
+  cambia entre variantes es cuánto capital queda en el bot. `gk` hace explícita esa perilla.
+- `gkK` (K = 300, 600, 1200): 3 slots y el 4.º, como b3, pero sin límite de ciclos y con un capital
+  de trabajo fijo K. Capital libre = los tramos de los slots no atrapados más lo que espera.
+  - Depósito: (1) reemplaza a cada atrapado que cubre por sí solo, como b3; (2) completa el capital
+    libre hasta K: con atrapados sin cubrir va al 4.º slot (que los reemplaza cuando llega a su
+    costo), sin atrapados va a los slots 1-3 en proporción a lo que le falta a cada uno para K/3;
+    (3) el resto compra BTC de holding en la vela siguiente, sin ciclos.
+  - Ganancia: repone el capital libre hasta K con la misma ruta (así el bot paga a sus atrapados
+    antes de pagar ingreso); lo que excede K sale a una caja de ingreso en USDT que no opera. No
+    hay 10 % a holding.
+  - Si un atrapado vende solo a su TP después de que el capital se completó por otro lado, el
+    capital libre pasa de K: el exceso sale en esa venta, de los slots cerrados (primero el 4.º). Lo
+    que vino de depósitos compra holding y lo que vino de ganancia va a la caja de ingreso.
+    (Corrección del 10/11: la primera corrida no tenía esta salida y el capital subía a 1.300-3.400
+    en vez de quedarse en K; se corrigió para cumplir la regla ya fijada y se volvió a correr.)
+  - Misma señal, mismo TP, mismo atrapado (−10 % o 30 días) y 1 compra por día.
+- Comparación principal: `gk600` contra `gr3` (capital mediano de gr3: ~600), mismo calendario.
+  Pasa si cumple todo: (1) el ingreso neto (realizado − atrapadas − latente) pareado contra gr3 es
+  > 0 en 2021-2023 y en 2024-2026; (2) el costo por USDT de ingreso (patrimonio perdido contra el
+  DCA ÷ ingreso neto, medianas del continuo) es ≤ el de gr3; (3) la mediana del ingreso neto supera
+  al p90 de su placebo; (4) ningún mes explica más del 50 % de los aumentos del neto.
+- K no se optimiza: 300 y 1200 dan la tabla ingreso ↔ BTC. Se informa igual el BTC contra el DCA,
+  los meses negativos, los peores 12 meses y los atrapados. El real no se toca.
+
 Uso: python3 scripts/btc_rangos_lotes_sim.py [--procesos 8] [--semillas 200] [--prueba] [--mensual 3]
      [--variantes actual,b3,gp3]
 """
@@ -142,6 +170,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+from functools import partial
 import sys
 import time
 from multiprocessing import Pool
@@ -401,6 +430,105 @@ class MotorGruposIndep(MotorGrupos):
 MotorReemplazo = ml.MotorAB
 
 
+class MotorCapital(MotorLotes):
+    """`gk`: capital de trabajo fijo K, sin límite de ciclos. El depósito cubre atrapados, completa
+    el capital hasta K y el resto compra holding directo; la ganancia sobre K sale como ingreso en
+    USDT. Ver el docstring."""
+
+    def __init__(self, *a, capital_objetivo: float, **k):
+        super().__init__(*a, **k)
+        self.k = float(capital_objetivo)
+        self.ingreso = 0.0
+        self.max_atrapados = 0
+        self.st["directo_holding"] = 0.0
+
+    def capital_libre(self) -> float:
+        return (sum(x["usdt"] for i in range(ml.N_SLOTS) if not self.atrapado[i] for x in self.tr[i])
+                + sum(x["usdt"] for e in self.esp for x in e))
+
+    def _completar(self, tramo: dict):
+        if self._atrapados():
+            self._add(3, tramo)
+            return
+        falta = [max(self.k / 3 - sum(x["usdt"] for x in self.tr[i] + self.esp[i]), 0.0) for i in range(3)]
+        total = sum(falta)
+        if total <= 1e-9:
+            self._tercios(tramo)
+            return
+        for i in range(3):
+            if falta[i] > 1e-9:
+                self._add(i, {**tramo, "usdt": tramo["usdt"] * falta[i] / total})
+
+    def _recortar(self):
+        """El capital libre sobre K sale de los slots cerrados, primero del 4.º."""
+        exceso = self.capital_libre() - self.k
+        for i in (3, 0, 1, 2):
+            if exceso <= 1e-9:
+                return
+            if self.slots[i].abierto:
+                continue
+            for x in self.tr[i]:
+                sale = min(x["usdt"], exceso)
+                x["usdt"] -= sale
+                exceso -= sale
+                if x["lote"] == PERM:
+                    self.ingreso += sale
+                else:
+                    self.pend_holding += sale
+                    self.st["directo_holding"] += sale
+            self.tr[i] = [x for x in self.tr[i] if x["usdt"] > 1e-9]
+            self._sync(i)
+
+    def asignar(self, usdt: float, lote: int, t: pd.Timestamp, precio: float, t0: pd.Timestamp, p0: float):
+        resto = usdt
+        for i in self._atrapados():
+            costo = self.slots[i].costo
+            if resto + 1e-9 >= costo:
+                self._reemplazar(i, [{"lote": lote, "usdt": costo, "ciclos": 0, "t0": t0, "p0": p0}], t, precio,
+                                 "deposito")
+                resto -= costo
+        aporte = min(resto, max(self.k - self.capital_libre(), 0.0))
+        if aporte > 1e-9:
+            self._completar({"lote": lote, "usdt": aporte, "ciclos": 0, "t0": t0, "p0": p0})
+        if resto - aporte > 1e-9:
+            self.pend_holding += resto - aporte
+            self.st["directo_holding"] += resto - aporte
+
+    def cerrar_con_fill(self, i: int, t: pd.Timestamp, neto: float, precio: float, motivo: str):
+        s = self.slots[i]
+        ganancia = neto - s.costo
+        if ganancia < 0:
+            base = sum(x["usdt"] for x in self.tr[i])
+            for x in self.tr[i]:
+                x["usdt"] += ganancia * x["usdt"] / base
+        self.operaciones.append({"slot": i + 1, "entrada_t": s.desde, "salida_t": t, "entrada": s.entrada,
+                                 "salida": precio, "qty": s.qty, "costo": s.costo, "neto": neto,
+                                 "ganancia": ganancia, "motivo": motivo})
+        self.st["realizado"] += ganancia
+        self.st["ventas"] += 1
+        if i == 3:
+            self.st["ventas_4"] += 1
+        s.abierto, s.qty, s.costo, s.armado = False, 0.0, 0.0, False
+        self.atrapado[i] = False
+        espera, self.esp[i] = self.esp[i], []
+        for x in espera:
+            self._add(i, x)
+        self._sync(i)
+        self._recortar()
+        if ganancia > 0:
+            repone = min(ganancia, max(self.k - self.capital_libre(), 0.0))
+            if repone > 1e-9:
+                self._completar({"lote": PERM, "usdt": repone, "ciclos": 0, "t0": t, "p0": precio})
+            self.ingreso += ganancia - repone
+
+    def marcar_atrapados(self, t_cierre: pd.Timestamp, c: float):
+        super().marcar_atrapados(t_cierre, c)
+        self.max_atrapados = max(self.max_atrapados, sum(self.atrapado))
+
+    def caja(self) -> float:
+        return super().caja() + self.ingreso
+
+
 ENTRADA, SALIDA = "E4_0.5", "S4_0.75"
 MAX_CICLOS = 4  # el default del laboratorio; el real usa 3 (`ciclos_por_lote`)
 PERIODOS = {
@@ -468,16 +596,18 @@ def correr_lotes(sl: pd.DataFrame, sen: np.ndarray, atr_prev: np.ndarray, rango_
     o_, h_, l_, c_ = (sl[k].to_numpy() for k in ("open", "high", "low", "close"))
     fin = _fin_de_ciclo(sl.index)
     fotos = []
+    m.netos = []  # neto acumulado (realizado − atrapadas − latente) en cada corte del día 3
     hora = pd.Timedelta(hours=1)
     for j, t in enumerate(sl.index):
         c = float(c_[j])
         m.vela(t, float(o_[j]), h_[j], l_[j], c, bool(sen[j]), float(atr_prev[j]), float(rango_prev[j]),
                deps.get(j, ()), compra=regimen is None or bool(regimen[j]))
-        caja = m.caja()
+        caja = m.caja() - getattr(m, "ingreso", 0.0)  # la caja de ingreso de `gk` no opera ni espera
         m.st["ocioso"] += caja
         m.st["total"] += caja + m.invertido()
         if fin[j]:
             fotos.append((t + hora, m.valor_btc(c), m.bench_btc, c))
+            m.netos.append(m.st["realizado"] - m.st["atrapadas_costo"] - m.latente(c))
     return m, fotos
 
 
@@ -536,7 +666,7 @@ def correr(args) -> dict:
             out["fotos"] = r["fotos"]
         return out
     sen = _SEN
-    if modo.startswith(("placebo_b", "placebo_gp", "placebo_gc", "placebo_gr")):
+    if modo.startswith(("placebo_b", "placebo_gp", "placebo_gc", "placebo_gr", "placebo_gk")):
         p = _SEN.loc[sl.index].mean()
         sen = pd.Series(np.random.default_rng(10_000 + semilla).random(len(_V)) < p, index=_V.index)
     sen_a = sen.reindex(sl.index).fillna(False).to_numpy()
@@ -561,9 +691,10 @@ def correr(args) -> dict:
         return out
     filtro = "fb" in modo
     m, fotos = correr_lotes(sl, sen_a, atr_prev, rango_prev, cal["deps"],
-                            max_ciclos=np.inf if modo.endswith("inf") else int(modo[-1]),
+                            max_ciclos=np.inf if modo.endswith("inf") or "gk" in modo else int(modo[-1]),
                             espera_cuenta=True, regimen=reg_a if filtro else None,
-                            clase=(MotorReemplazo if "gr" in modo else MotorCascada if "gc" in modo
+                            clase=(partial(MotorCapital, capital_objetivo=float(modo.split("gk")[1])) if "gk" in modo
+                                   else MotorReemplazo if "gr" in modo else MotorCascada if "gc" in modo
                                    else MotorGruposIndep if "gpi" in modo
                                    else MotorGrupos if "gp" in modo else MotorLotes))
     err = m.conservacion()
@@ -586,10 +717,14 @@ def correr(args) -> dict:
                 "dias_atrapado_mediana": float(np.median(m.dias_atrapado)) if getattr(m, "dias_atrapado", None)
                 else np.nan,
                 "dias_atrapado_max": max(m.dias_atrapado) if getattr(m, "dias_atrapado", None) else np.nan,
-                **{k: st.get(k, 0) for k in ("reemplazos_grupo", "reemplazos_grupo_barato", "grupo_a_holding")}})
+                **{k: st.get(k, 0) for k in ("reemplazos_grupo", "reemplazos_grupo_barato", "grupo_a_holding")},
+                "neto": st["realizado"] - st["atrapadas_costo"] - latente, "capital_medio": st["total"] / len(sl),
+                "riqueza_vs_dca": (m.valor_btc(p_fin) - m.bench_btc) * p_fin,
+                "ingreso_pagado": getattr(m, "ingreso", 0.0), "directo_holding": st.get("directo_holding", 0.0)})
     out["ventaja_pct"] = (out["bot_btc"] / out["bench_btc"] - 1) * 100
     if periodo == "continuo" and not modo.startswith("placebo"):
         out["fotos"] = fotos
+        out["netos"] = m.netos
     return out
 
 
@@ -854,12 +989,57 @@ def prueba() -> None:
     assert abs(m.holding_btc - q100) < 1e-12 and abs(m.conservacion()) < 1e-9
     print("✔ gr: sin B, el depósito que no cubre va al 4.º slot y con el siguiente reemplaza al atrapado")
 
+    # 14) gk: K = 300; de 450, 300 llenan los slots y 150 compran holding directo; el capital no
+    #     crece: toda la ganancia sale a la caja de ingreso
+    gk300 = partial(MotorCapital, capital_objetivo=300.0)
+    v = _velas_sinteticas(6)
+    m, _ = correr_lotes(v, v.index.hour == 0, np.full(len(v), np.nan), np.full(len(v), 0.02), {0: [(450.0, 0)]},
+                        max_ciclos=np.inf, espera_cuenta=True, clase=gk300)
+    gan = sum(op["ganancia"] for op in m.operaciones)
+    assert len(m.operaciones) == 6 and abs(m.ingreso - gan) < 1e-9 and m.reserva == 0, (len(m.operaciones), m.ingreso)
+    assert abs(m.capital_libre() - 300.0) < 1e-9 and m.st["directo_holding"] == 150.0, m.st
+    assert abs(m.holding_btc - mm._redondear(150 * (1 - com) / fill)) < 1e-12 and abs(m.conservacion()) < 1e-9
+    print(f"✔ gk: 300 operan, 150 van directo a holding y la ganancia ({gan:.2f} USDT) sale como ingreso")
+
+    # 15) gk: los 3 atrapados; 250 cubren a 2 y los 50 que faltan para K van al 4.º slot; con 450
+    #     cubren a los 3 y los 150 restantes compran holding directo
+    v = _velas_sinteticas(6, tocar_tp=False)
+    v.iloc[75:, :] = 88.0
+    sen = (v.index.hour == 0) & (v.index < v.index[0] + pd.Timedelta(days=3))
+    sin_atr, rg = np.full(len(v), np.nan), np.full(len(v), 0.02)
+    m, _ = correr_lotes(v, sen, sin_atr, rg, {0: [(300.0, 0)], 90: [(250.0, 1)]}, max_ciclos=np.inf,
+                        espera_cuenta=True, clase=gk300)
+    assert m.st["reemplazos_deposito"] == 2 and sum(m.atrapado) == 1 and m.st["directo_holding"] == 0, m.st
+    assert abs(sum(x["usdt"] for x in m.tr[3]) - 50.0) < 1e-9 and abs(m.holding_btc - 2 * q100) < 1e-12
+    assert abs(m.conservacion()) < 1e-9
+    m, _ = correr_lotes(v, sen, sin_atr, rg, {0: [(300.0, 0)], 90: [(450.0, 1)]}, max_ciclos=np.inf,
+                        espera_cuenta=True, clase=gk300)
+    q150 = mm._redondear(150 * (1 - com) / (88 * (1 + slip)))
+    assert m.st["reemplazos_deposito"] == 3 and m.st["directo_holding"] == 150.0 and not m.tr[3], m.st
+    assert abs(m.holding_btc - (3 * q100 + q150)) < 1e-12 and abs(m.conservacion()) < 1e-9
+    print("✔ gk: el depósito cubre atrapados, completa hasta K por el 4.º slot y el resto va directo a holding")
+
+    # 16) gk: los 3 atrapados y 50 en el 4.º slot; el precio vuelve y los 3 venden solos a su TP: el
+    #     capital vuelve a K, los 50 del depósito compran holding y toda la ganancia es ingreso
+    v = _velas_sinteticas(10, tocar_tp=False)
+    v.iloc[75:150, :] = 88.0
+    v.iloc[160, v.columns.get_loc("high")] = 102.0
+    sen = (v.index.hour == 0) & (v.index < v.index[0] + pd.Timedelta(days=3))
+    m, _ = correr_lotes(v, sen, np.full(len(v), np.nan), np.full(len(v), 0.02), {0: [(300.0, 0)], 90: [(50.0, 1)]},
+                        max_ciclos=np.inf, espera_cuenta=True, clase=gk300)
+    gan = sum(op["ganancia"] for op in m.operaciones)
+    assert len(m.operaciones) == 3 and m.st["reemplazos_deposito"] == 0 and not any(m.atrapado), m.st
+    assert abs(m.capital_libre() - 300.0) < 1e-9 and abs(m.st["directo_holding"] - 50.0) < 1e-9, m.st
+    assert abs(m.ingreso - gan) < 1e-9 and not m.tr[3] and abs(m.conservacion()) < 1e-9, (m.ingreso, gan)
+    print("✔ gk: los atrapados venden solos → el capital vuelve a K, el depósito sobrante va a holding")
+
 
 # --- informe ------------------------------------------------------------------------
 VARIANTES = {"actual": None, "b1": "placebo_b1", "b2": "placebo_b2", "b3": "placebo_b3", "b4": "placebo_b4",
              "fb1": "placebo_r_fb1", "fb2": "placebo_r_fb2", "fb4": "placebo_r_fb4",
              "dca_filtro": "placebo_r_dca_filtro", "gp3": "placebo_gp3", "gpi3": "placebo_gpi3", "gc3": "placebo_gc3",
-             "gr3": "placebo_gr3", "grinf": "placebo_grinf", "binf": "placebo_binf"}
+             "gr3": "placebo_gr3", "grinf": "placebo_grinf", "binf": "placebo_binf",
+             "gk300": "placebo_gk300", "gk600": "placebo_gk600", "gk1200": "placebo_gk1200"}
 
 
 def _q(s: pd.Series) -> str:
@@ -876,6 +1056,55 @@ def _concentracion(d: pd.DataFrame) -> float:
         pos = inc.clip(lower=0).sum()
         conc.append(inc.max() / pos if pos > 0 else np.nan)
     return float(np.nanmedian(conc)) if conc else np.nan
+
+
+def _meses_neto(d: pd.DataFrame) -> tuple[float, float, float]:
+    """Medianas entre calendarios del neto mes a mes: el mayor aumento / la suma de los aumentos,
+    la fracción de meses negativos y los peores 12 meses seguidos (USDT)."""
+    conc, neg, peor = [], [], []
+    for netos in d["netos"].dropna():
+        acum = pd.Series(netos)
+        inc = acum.diff().fillna(acum)
+        pos = inc.clip(lower=0).sum()
+        conc.append(inc.max() / pos if pos > 0 else np.nan)
+        neg.append((inc < 0).mean())
+        peor.append(inc.rolling(12).sum().min())
+    return float(np.nanmedian(conc)), float(np.median(neg)), float(np.nanmedian(peor))
+
+
+def informe_capital(df: pd.DataFrame, variantes: dict) -> None:
+    """`gk` contra `gr3` con el objetivo de ingreso en USDT (criterios en el docstring)."""
+    tramos = ["2021-2023", "2024-2026"]
+    g = lambda periodo, modo: df[(df.periodo == periodo) & (df.modo == modo)].set_index("semilla")
+    gks = [v for v in variantes if v.startswith("gk")]
+    print("\nIngreso en USDT contra BTC, continuo 2021-2026 (medianas; el costo es patrimonio perdido contra el DCA "
+          "por USDT de ingreso neto):")
+    costo = {}
+    for var in ["gr3"] + gks:
+        d = g("continuo", var)
+        costo[var] = -d["riqueza_vs_dca"].median() / d["neto"].median() if d["neto"].median() > 0 else np.inf
+        conc, neg, peor = _meses_neto(d)
+        print(f"  {var:7} capital {d['capital_medio'].median():6,.0f} · neto {d['neto'].median():+7,.0f} "
+              f"({d['neto'].median() / d['capital_medio'].median() / 5.75:+.1%} anual; gana en {(d['neto'] > 0).mean():.0%}) · "
+              f"BTC contra el DCA {d['ventaja_pct'].median():+.2f} % ({d['riqueza_vs_dca'].median():+,.0f} USDT) · "
+              f"costo {costo[var]:.2f} · meses negativos {neg:.0%} · peores 12 meses {peor:+,.0f} · mejor mes {conc:.0%} · "
+              f"atrapados a la vez {d['max_atrapados'].median():.0f} · ocioso {d['ocioso_pct'].median():.0f} % · "
+              f"directo a holding {d['directo_holding'].median():,.0f} · ingreso pagado {d['ingreso_pagado'].median():,.0f}")
+    for var in gks:
+        print(f"\nDECISIÓN {var} − gr3 (ingreso neto pareado, mismo calendario, USDT):")
+        ok1 = True
+        for periodo in ["continuo"] + tramos:
+            dif = (g(periodo, var)["neto"] - g(periodo, "gr3")["neto"]).dropna()
+            if periodo in tramos:
+                ok1 &= dif.median() > 0
+            print(f"  {periodo:10} {_q(dif)} · {var} gana en {(dif > 0).mean():.0%} de {len(dif)} calendarios")
+        ok2 = costo[var] <= costo["gr3"]
+        p90 = g("continuo", variantes[var])["neto"].quantile(0.9)
+        ok3 = g("continuo", var)["neto"].median() > p90
+        ok4 = _meses_neto(g("continuo", var))[0] <= 0.5
+        print(f"  (1) neto > gr3 en los dos tramos {'✔' if ok1 else '✘'} · (2) costo {costo[var]:.2f} ≤ {costo['gr3']:.2f} "
+              f"{'✔' if ok2 else '✘'} · (3) neto > p90 del placebo ({p90:+,.0f}) {'✔' if ok3 else '✘'} · "
+              f"(4) mejor mes ≤ 50 % {'✔' if ok4 else '✘'} → {'PASA' if ok1 and ok2 and ok3 and ok4 else 'NO PASA'}")
 
 
 def informe(df: pd.DataFrame, variantes: dict = VARIANTES) -> None:
@@ -947,6 +1176,8 @@ def informe(df: pd.DataFrame, variantes: dict = VARIANTES) -> None:
                 pasa &= dif.median() > 0
             print(f"  {periodo:10} {_q(dif)} · {gp} gana en {(dif > 0).mean():.0%} de {len(dif)} calendarios")
         print(f"  → {'PASA' if pasa else 'NO PASA'} (mediana > 0 en 2021-2023 y en 2024-2026)")
+    if "gr3" in variantes and any(v.startswith("gk") for v in variantes):
+        informe_capital(df, variantes)
     d = df[(df.modo == "dca_filtro") & df.periodo.str.startswith("d_")]
     if d.empty:
         return
@@ -985,7 +1216,7 @@ def main() -> None:
     with Pool(args.procesos, initializer=_init) as pool:
         df = pd.DataFrame(pool.map(correr, tareas, chunksize=4))
     salida = OUT / ("mejoras.csv" if variantes is VARIANTES else f"variantes_{'_'.join(variantes)}.csv")
-    df.drop(columns="fotos").to_csv(salida, index=False)
+    df.drop(columns=["fotos", "netos"], errors="ignore").to_csv(salida, index=False)
     print(f"{len(tareas)} corridas en {time.time() - t0:.0f} s → {salida}")
     informe(df, variantes)
 

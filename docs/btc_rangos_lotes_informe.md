@@ -144,3 +144,46 @@ Lo que dejó el día:
 3. **El capital que opera no crece con `gr3` ni con `b3`.** Se queda en ~300-900 USDT, más o menos los depósitos de 1-2 meses. La ganancia reinvertida se va a holding con los atrapados.
 4. **Lo que hace el bot solo** (`gr3`, 200 + 500/mes, 4 años, tres ventanas): realiza +1.212 a +1.616 USDT y pierde 937 a 1.506 en atrapados. El neto queda entre −207 y +234 USDT. Arrancando con 200 y sin depósitos, en 4 años llega a ~590, contra ~886 de comprar BTC y guardarlo.
 5. **`gr3` en el real usa la misma clase que la simulación** (`MotorAB`): las 1.500 corridas dan idénticas.
+
+## Diagnóstico y capital objetivo (10/11/2026)
+
+El usuario pidió una mejor manera de gestionar el dinero atrapado y el dinero nuevo. Definió el objetivo como **más ingreso en USDT**, con el depósito esperando la señal y el atrapado esperando un depósito, como hoy.
+
+### Diagnóstico (exploratorio, 40 calendarios, 2021-2026, corrido en memoria)
+
+| Variante | Capital que opera | Ingreso neto | Tasa anual | BTC contra el DCA | Patrimonio contra el DCA |
+|---|---|---|---|---|---|
+| `b3` | 742 | +295 | 6,6 % | −1,10 % | −755 |
+| `b3` con costos en cero | — | — | — | **+0,03 %** | — |
+| `gr3` | 597 | +290 | 8,4 % | −1,06 % | −709 |
+| 6 ciclos | 1.657 | +666 | 7,1 % | −2,58 % | −1.677 |
+| `b3`, TP 0,25 R | 339 | −68 | −3,6 % | −1,05 % | −697 |
+| `b3`, TP 0,5 R | 560 | +56 | 1,7 % | −1,44 % | −993 |
+| `b3`, atrapado a −5 % o 10 días | 628 | +231 | 6,2 % | −0,97 % | −725 |
+| `b3`, atrapado a −20 % o 90 días | 1.170 | +188 | 3,1 % | −1,71 % | −1.211 |
+| `b3`, compra sin esperar la señal | — | — | — | −1,53 % | — |
+
+- **La brecha contra el DCA son los costos.** Con comisión y slippage en cero, `b3` empata con el DCA. El bot no tiene ventaja bruta en BTC; paga ~230 USDT de comisión en 6 años, más el slippage.
+- **La tasa de ingreso neto es casi fija: 6-8 % anual sobre el capital que opera.** Entre variantes cambia cuánto capital queda en el bot, no lo que rinde.
+- **Cada USDT de ingreso neto viene con ~2,5 USDT menos de patrimonio contra el DCA**, al precio final.
+- **El ruteo no importa.** Reemplazar un atrapado es un cambio de etiqueta: el patrimonio no cambia en ese instante.
+- **No sirven para el ingreso**: un TP más chico (los costos se lo comen), atrapar antes o después, ni comprar sin esperar la señal (−0,84 pp de BTC contra `b3`, pareado: la señal sí aporta algo).
+
+### Capital objetivo `gk` (200 calendarios, protocolo fijado antes de correr): no pasa
+
+La regla: capital de trabajo fijo K en 3 slots y el 4.º, sin límite de ciclos. El depósito cubre atrapados, completa el capital hasta K y el resto compra BTC directo. La ganancia sobre K sale a una caja de ingreso en USDT que no opera. El detalle y los criterios están en el docstring de `scripts/btc_rangos_lotes_sim.py` (`--variantes gr3,gk300,gk600,gk1200`).
+
+| Variante | Capital | Ingreso neto | Tasa anual | BTC contra el DCA | Costo por USDT de ingreso | Ingreso pagado en USDT | Peores 12 meses |
+|---|---|---|---|---|---|---|---|
+| `gr3` | 610 | +263 | 7,5 % | −1,12 % (−748) | 2,85 | — | −461 |
+| `gk300` | 316 | +142 | 7,8 % | −2,15 % (−1.452) | 10,25 | 1.141 | −249 |
+| `gk600` | 679 | +283 | 7,2 % | −3,63 % (−2.475) | 8,76 | 1.946 | −538 |
+| `gk1200` | 1.579 | +748 | 8,2 % | −5,86 % (−3.993) | 5,34 | 2.889 | −1.193 |
+
+- **`gk600` contra `gr3`, mismo calendario**: +55 USDT de ingreso neto en 6 años (+47 en 2021-2023 y +20 en 2024-2026, con p10/p90 de −270 / +408). Es un empate. Pasa los criterios 1 y 4; falla el 2 (costo 8,76 contra 2,85) y el 3 (no supera el p90 de su placebo, +289).
+- **La tasa no cambió**: 7-8 % anual, igual que `gr3`. Confirma el diagnóstico: más ingreso sólo sale de más capital.
+- **Por qué cuesta más BTC**: la caja de ingreso queda en USDT (1.946 con K = 600) y los atrapados los sigue pagando el depósito. Ese USDT no participa de la suba de BTC. El ingreso pagado es la ganancia bruta, no el neto: el neto es +283.
+- **Lo que sí logra**: como máximo 3 atrapados a la vez (contra 6), el capital se queda en K y el depósito no espera.
+- **Corrección durante el día**: la primera corrida dejaba crecer el capital (un atrapado que vendía solo a su TP volvía al capital ya completado) y llegaba a 1.300-3.400 en vez de K. Se corrigió para cumplir la regla ya fijada y se volvió a correr; los números de arriba son los corregidos.
+
+**Conclusión**: no hay una regla de gestión de atrapados o de dinero nuevo que suba la tasa de ingreso. La perilla es cuánto capital opera, y cada nivel tiene su costo en BTC. El real sigue con `gr3`.
