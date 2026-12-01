@@ -2,6 +2,8 @@
 
 **Desde el 22/10/2026 el foco es un bot de BTC por rangos en BingX spot.** Las reglas están en [docs/reglas_bot_btc.md](docs/reglas_bot_btc.md) (v0.1). El plan tiene cuatro fases: archivar, datos, backtest como puerta de decisión, y live sólo si el backtest pasa.
 
+**Objetivo (corregido por el usuario el 11/11/2026):** el bot no compite con el DCA. Es un complemento del holding: tiene que generar USDT disponible cuando BTC está lateral. Se mide por el neto (ventas − atrapadas − latente) de los ciclos laterales y por no empeorar en los de caída; el BTC contra el DCA se informa y no decide. Con ese criterio, el 11/11 se simularon 16 variantes (freno de volatilidad, sólo lateral, perillas de entrada y TP, velas de 15 y 5 min, orden límite) y ninguna pasa: ver la sección del 11/11 de [docs/btc_rangos_lotes_informe.md](docs/btc_rangos_lotes_informe.md) (`scripts/btc_rangos_lotes_sim.py --regimen`).
+
 ## La versión anterior (archivada, no borrada)
 
 El bot de 5 min multi-par sobre perpetuos se archivó porque no tiene edge medido.
@@ -51,6 +53,7 @@ ssh -i ~/Documents/proyectos/ls_keys/trobot4.pem ubuntu@98.81.217.194
   - **Clave propia**: `TROBOT_BINGX_SPOT_APIKEY` / `TROBOT_BINGX_SPOT_SECRETKEY` en `/etc/default/trobot`, con trading spot, sin retiro y con whitelist de la IP. Sin ella no opera: nunca usa la clave de perpetuos (que sale de AWS Secrets Manager).
   - **Cómo opera**: compra a mercado en el :01 y deja una venta LÍMITE al TP en el exchange, que se reemplaza cuando cambia el R. El orden de los pasos es el mismo que `MotorLotes.vela`: atrapados y señal al cierre de la vela → corte contable del día 3 → compra de holding → depósitos → 4.º slot → compras.
   - **Depósitos (lotes)**: cada hora, el USDT de spot que excede la contabilidad del bot más `usdt_ajeno` es un depósito, desde `min_deposito_usdt` y con tope `dca_maximo_usdt` por depósito. Si cubre a un atrapado, el bot cancela su venta y el BTC queda como holding. Se anota en `depositos.csv`. **Todo USDT que aparece en spot es del bot.**
+  - **Retiro a la wallet fría**: lo hace el usuario a mano. El bot avisa (`btc_real_retiro`) cuando el holding en spot llega a 0,005 BTC con la comisión ≤ 1 %, o la última semana del trimestre (regla en la sección 7 de `docs/reglas_bot_btc.md`). Después de un retiro, BTC libre = holding − retirado.
   - **Pausa**: frena sólo las compras. Se levanta borrando `pausa` en `estado.json` después de revisar. `pausar_entradas: true` en la config la fuerza a mano.
   - **Prueba de humo** antes de la primera orden: `scripts/btc_rangos_real_humo.py` (compra límite al 50 % del precio y la cancela).
 - **Servidor**: t3.micro con 914 MB. Los backtests y los barridos se corren **siempre en el Mac**.

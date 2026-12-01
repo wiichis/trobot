@@ -24,6 +24,11 @@ Cómo ejecuta las reglas del motor en el mundo real, en el orden de la vela del 
 - **Compras**: la señal se calcula al cierre de la vela; el job corre al minuto :01 y compra a
   mercado (`quoteOrderQty` = USDT del slot). Es la "apertura de la vela siguiente" del backtest.
 - **Día 3 (00:00 UTC)**: sólo un corte contable en `mensual.csv`. No opera.
+- **Retiro a la wallet fría (desde el 01/12/2026)**: lo hace el usuario a mano (la clave no puede
+  retirar). El bot avisa una vez por día, desde `hora_resumen_utc`, cuando el holding que está en
+  spot llega a `retiro_minimo_btc` con la comisión de la red bajo `retiro_comision_max_pct` del
+  monto, o en la última semana del trimestre. El monto sale del exchange (BTC menos el de los
+  slots abiertos), así que lo ya retirado no vuelve a avisarse; `holding_btc` sigue contándolo.
 - **Dos grupos (desde el 09/11/2026, `"reglas": "lotes_ab"`, `MotorAB`)**: A son los slots 1-3 con
   el 4.º y B los slots 5-7 (en los avisos, A1-A3, 4.º y B1-B3). Un depósito que llega con algún
   slot de A abierto abre B; un slot libre de B cubre a un atrapado de A; con A y B atrapados, el
@@ -299,7 +304,42 @@ class Corrida:
         en_slots = sum(s.qty for s in self.m.slots if s.abierto) - self.parcial["btc"]
         if btc + TOLERANCIA_BTC < en_slots:
             self.pausar(f"la cuenta spot tiene {btc:.6f} BTC y los slots abiertos suman {en_slots:.6f}")
-        return {"usdt": usdt, "usdt_libre": sal.get("USDT", {}).get("free", 0.0), "btc": btc}
+        return {"usdt": usdt, "usdt_libre": sal.get("USDT", {}).get("free", 0.0), "btc": btc,
+                "btc_libre": sal.get("BTC", {}).get("free", 0.0), "btc_slots": en_slots}
+
+    def aviso_retiro(self, sal: Dict[str, float], precio: float) -> Optional[str]:
+        """Aviso para pasar el holding a la wallet fría (`docs/reglas_bot_btc.md`, sección 7): desde
+        `retiro_minimo_btc` con la comisión de la red bajo `retiro_comision_max_pct` del monto, o en
+        la última semana del trimestre. El monto sale del exchange, no de `holding_btc`: lo que ya
+        se retiró no está en la cuenta y no vuelve a avisarse."""
+        minimo = self.cfg.get("retiro_minimo_btc")
+        if minimo is None:
+            return None
+        # a 8 decimales, la precisión de retiro de BTC: 0,009517 − 0,004517 da 0,004999999… en float
+        disponible = round(max(min(sal["btc_libre"], sal["btc"] - sal["btc_slots"]), 0.0), 8)
+        fin_trimestre = self.ahora.month % 3 == 0 and (self.ahora + pd.Timedelta(days=7)).month != self.ahora.month
+        if disponible < float(minimo) and not fin_trimestre:
+            return None
+        nombre_red = self.cfg.get("retiro_red", "BTC")
+        red = self.cli.red_retiro("BTC", nombre_red)
+        if not red["habilitado"] or disponible < red["minimo"] + red["comision"]:
+            return None
+        pct = red["comision"] / disponible * 100 - 1e-9   # 0,00005 de 0,005 es 1 % justo
+        max_pct = float(self.cfg.get("retiro_comision_max_pct", 1.0))
+        por_monto = disponible >= float(minimo) and pct <= max_pct
+        if not (por_monto or fin_trimestre):
+            return None
+        monto = math.floor(disponible * 1e6) / 1e6
+        if por_monto:
+            motivo = f"llega a {_n(float(minimo), 4)} BTC y la comisión es de {_n(pct, 2)} %"
+        else:
+            motivo = (f"cierra el trimestre. La comisión es de {_n(pct, 2)} % del monto"
+                      f"{' (más que el ' + _n(max_pct, 1) + ' % de la regla)' if pct > max_pct else ''}")
+        return (f"{MARCA} *Puedes pasar el holding a la wallet fría*: {motivo}.\n"
+                f"Hay {_n(monto, 6)} BTC de holding en spot (~{_n(monto * precio, 0)} USDT). Comisión de "
+                f"retiro por la red {nombre_red}: {_n(red['comision'], 8)} BTC.\n"
+                f"Retíralo a mano desde la app, hasta {_n(monto, 6)} BTC, entre el :10 y el :50 de la hora. "
+                "El BTC bloqueado en las ventas al TP es de los slots: no se toca.")
 
     def corte_mensual(self, t_ejec: pd.Timestamp) -> None:
         """Día 3: sólo contabilidad. El ciclo se marca antes de guardar: un error después no lo repite."""
@@ -729,6 +769,15 @@ def run_btc_rangos_real(ahora: Optional[datetime] = None, cliente: Optional[Clie
             _emitir("btc_real_resumen", "INFO", mensaje_md=mensaje_resumen_md(
                 cfg, estado, m, precio, float(datos["rango"].iloc[-1]), ops, meses))
             estado["ultimo_resumen"] = hoy
+        if estado.get("ultimo_aviso_retiro") != hoy and ahora.hour >= hora:
+            try:
+                txt = corrida.aviso_retiro(sal, precio)
+            except Exception as exc:   # sin el dato de la comisión no se avisa, pero la corrida sigue
+                log.warning("btc_rangos_real: no se pudo revisar el retiro a la wallet fría: %s", exc)
+                txt = None
+            if txt:
+                _emitir("btc_real_retiro", "INFO", mensaje_md=txt)
+                estado["ultimo_aviso_retiro"] = hoy
         corrida.guardar()
         _ERRORES["seguidos"] = 0
         return {"nuevo": False, "eventos": len(corrida.eventos), "pausa": bool(estado.get("pausa"))}

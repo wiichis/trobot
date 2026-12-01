@@ -370,6 +370,7 @@ class TelegramAlerter:
         "btc_real_resumen": "Bot BTC REAL: resumen diario",
         "btc_real_recordatorio_dca": "Bot BTC REAL: depositar el DCA",
         "btc_real_alerta": "Bot BTC REAL: alerta",
+        "btc_real_retiro": "Bot BTC REAL: pasar a la wallet fría",
         "entries_paused": "Entradas pausadas",
         "tp_mode_changed": "Cambio de modo de TP",
         "tp_state_cleared": "Estado de TP borrado",
@@ -400,6 +401,7 @@ class TelegramAlerter:
         "btc_real_cierre_mensual": "🗓️",
         "btc_real_resumen": "📅",
         "btc_real_recordatorio_dca": "⏰",
+        "btc_real_retiro": "🧊",
     }
 
     def _build_header(self, *, severity: str, category: str, ts_utc: str) -> str:

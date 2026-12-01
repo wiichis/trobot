@@ -191,6 +191,21 @@ class ClienteSpot:
         data = self._llamar("GET", "/openApi/spot/v1/user/commissionRate", {"symbol": symbol})
         return {"taker": float(data["takerCommissionRate"]), "maker": float(data["makerCommissionRate"])}
 
+    def red_retiro(self, coin: str, red: str) -> Dict:
+        """Comisión y mínimo para retirar `coin` por la red `red` (sólo lectura: la clave del bot no
+        puede retirar). Al 01/12/2026, BTC por la red BTC: 0,00005 BTC de comisión."""
+        data = self._llamar("GET", "/openApi/wallets/v1/capital/config/getall", {"coin": coin})
+        redes = [n for c in (data or []) if c.get("coin") == coin for n in c.get("networkList", [])
+                 if n.get("network") == red]
+        if not redes:
+            raise ErrorExchange(f"sin la red {red} para retirar {coin}")
+        n = redes[0]
+        faltan = [k for k in ("withdrawFee", "withdrawMin") if n.get(k) in (None, "")]
+        if faltan:  # nada de valores por defecto en las reglas del exchange
+            raise ErrorExchange(f"la red {red} de {coin} viene sin {faltan}")
+        return {"comision": float(n["withdrawFee"]), "minimo": float(n["withdrawMin"]),
+                "habilitado": n.get("withdrawEnable") is True}
+
     def consultar(self, symbol: str, order_id: str = "", client_id: str = "") -> Orden:
         params = {"symbol": symbol}
         if order_id:

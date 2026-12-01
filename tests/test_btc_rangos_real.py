@@ -38,6 +38,20 @@ def serie(dias=75, semilla=7):
     return pd.DataFrame({"open": o, "high": hi, "low": lo, "close": c}, index=idx)
 
 
+def red_retiro_bingx(comision_btc: str = "0.00005"):
+    """La respuesta de `capital/config/getall?coin=BTC` de BingX del 01/12/2026."""
+    return [{"coin": "BTC", "name": "BTC", "networkList": [
+        {"name": "BTC", "network": "BTC", "isDefault": True, "minConfirm": 2, "withdrawEnable": True,
+         "depositEnable": True, "withdrawFee": comision_btc, "withdrawMax": "82.28881398", "withdrawMin": "0.000056",
+         "depositMin": "0.00009", "withdrawPrecision": 8, "depositPrecision": 8, "contractAddress": "",
+         "needTagOrMemo": "false", "displayName": "BTC"},
+        {"name": "BTC", "network": "BEP20", "isDefault": True, "minConfirm": 10, "withdrawEnable": True,
+         "depositEnable": True, "withdrawFee": "0.000001", "withdrawMax": "82.28881398", "withdrawMin": "0.000083",
+         "depositMin": "0.000012", "withdrawPrecision": 8, "depositPrecision": 18,
+         "contractAddress": "0x7130d2a12b9bcbfae4f2634d864a1ee1ce3ead9c", "needTagOrMemo": "false",
+         "displayName": "BTCBEP20"}]}]
+
+
 class BingxSpotFalso:
     def __init__(self, usdt=186.66, slippage=0.0005, fee=0.001):  # el saldo spot real al 24/10
         self.usdt, self.usdt_lock, self.btc, self.btc_lock = usdt, 0.0, 0.0, 0.0
@@ -50,6 +64,9 @@ class BingxSpotFalso:
         self.llenado_parcial = None  # fracción a llenar en la próxima vela
         self.no_existe_tras_cancelar = 0  # queries que contestan 100404 justo después de cancelar
         self._sin_ver = 0
+        self.comision_retiro = "0.00005"  # BTC por la red BTC, como contestó BingX el 01/12/2026
+        self.redes_retiro_caidas = False
+        self.consultas_retiro = 0
 
     # --- simulación del mercado ---
     def jugar_vela(self, high: float) -> None:
@@ -86,6 +103,11 @@ class BingxSpotFalso:
             return ok([{"symbol": "BTC-USDT", "bidPrice": f"{self.precio:.2f}", "askPrice": f"{self.precio + 0.01:.2f}"}])
         if path.endswith("user/commissionRate"):
             return ok({"takerCommissionRate": self.fee, "makerCommissionRate": self.fee})
+        if path.endswith("capital/config/getall"):
+            self.consultas_retiro += 1
+            if self.redes_retiro_caidas:
+                return {"code": 100500, "msg": "internal error", "data": None}
+            return ok(red_retiro_bingx(self.comision_retiro))
         if path.endswith("trade/order"):
             if self.rechazar:
                 code, self.rechazar = self.rechazar, None
@@ -715,3 +737,88 @@ def test_con_a_y_b_atrapados_el_deposito_manda_a_holding_al_grupo_mas_barato(ent
     txt = "\n".join(a[2]["mensaje_md"] for a in entorno["avisos"] if a[0] == "btc_real_operaciones")
     assert "el grupo más barato" in txt
     assert not any(a[1] == "CRITICAL" for a in entorno["avisos"])
+
+
+# --- aviso de retiro a la wallet fría (01/12/2026) ------------------------------------------
+def test_red_retiro_lee_la_red_btc_de_la_respuesta_de_bingx():
+    cli = ClienteSpot(transporte=lambda *a: {"code": 0, "msg": "", "data": red_retiro_bingx()})
+    assert cli.red_retiro("BTC", "BTC") == {"comision": 0.00005, "minimo": 0.000056, "habilitado": True}
+    with pytest.raises(br.ErrorExchange):
+        cli.red_retiro("BTC", "LIGHTNING")
+    sin_comision = red_retiro_bingx()
+    sin_comision[0]["networkList"][0]["withdrawFee"] = ""
+    with pytest.raises(br.ErrorExchange):
+        ClienteSpot(transporte=lambda *a: {"code": 0, "data": sin_comision}).red_retiro("BTC", "BTC")
+
+
+def correr_hasta_las(reloj, hora_utc):
+    while True:
+        reloj.avanzar()
+        reloj.correr()
+        if reloj.full.index[reloj.k + 1].hour == hora_utc:
+            return
+
+
+def avisos_retiro(entorno):
+    return [a[2]["mensaje_md"] for a in entorno["avisos"] if a[0] == "btc_real_retiro"]
+
+
+def test_avisa_pasar_el_holding_a_la_wallet_fria_una_vez_por_dia(entorno):
+    """Con 0,006 BTC de holding en spot y la comisión de BingX (0,00005 BTC, 0,83 %), avisa desde la
+    hora del resumen, una sola vez en el día. El monto sale de la cuenta, no del BTC de los slots."""
+    _, full, reloj = desde_prod_lotes(entorno)
+    entorno["ex"].btc += 0.006
+    reloj.correr()
+    correr_hasta_las(reloj, 11)
+    assert avisos_retiro(entorno) == [], "antes de la hora del resumen no avisa"
+    correr_hasta_las(reloj, 15)
+    txt = avisos_retiro(entorno)
+    assert len(txt) == 1, txt
+    assert "0,006001 BTC" in txt[0] and "0,83 %" in txt[0] and "0,00005000 BTC" in txt[0]
+    est, _ = motor(entorno)
+    assert est["ultimo_aviso_retiro"] == str(reloj.full.index[reloj.k + 1].date())
+    assert not any(a[1] == "CRITICAL" for a in entorno["avisos"])
+
+
+def test_no_avisa_con_poco_holding_ni_con_la_comision_alta(entorno):
+    _, full, reloj = desde_prod_lotes(entorno)
+    reloj.correr()
+    correr_hasta_las(reloj, 14)
+    assert avisos_retiro(entorno) == [] and entorno["ex"].consultas_retiro == 0, "poco holding: ni consulta"
+    entorno["ex"].btc += 0.006
+    entorno["ex"].comision_retiro = "0.0001"            # 1,67 % del monto, sobre el 1 % de la regla
+    correr_hasta_las(reloj, 16)
+    assert avisos_retiro(entorno) == [] and entorno["ex"].consultas_retiro >= 2
+
+
+def test_sin_el_dato_de_la_comision_no_avisa_y_la_corrida_sigue(entorno):
+    _, full, reloj = desde_prod_lotes(entorno)
+    entorno["ex"].btc += 0.006
+    entorno["ex"].redes_retiro_caidas = True
+    reloj.correr()
+    correr_hasta_las(reloj, 13)
+    assert avisos_retiro(entorno) == []
+    assert not any(a[1] == "CRITICAL" for a in entorno["avisos"])
+    est, _ = motor(entorno)   # el BTC agregado no es del bot: las cuentas no cuadran a propósito
+    assert "ultimo_aviso_retiro" not in est and not est.get("pausa")
+    entorno["ex"].redes_retiro_caidas = False             # vuelve: avisa en la hora siguiente
+    correr_hasta_las(reloj, 14)
+    assert len(avisos_retiro(entorno)) == 1
+
+
+def test_con_el_minimo_justo_la_comision_de_1_por_ciento_avisa(entorno):
+    corrida = br.Corrida(entorno["cfg"], {}, None, ClienteSpot(transporte=entorno["ex"]), None,
+                         pd.Timestamp("2026-12-05 12:01", tz="UTC"))
+    txt = corrida.aviso_retiro({"btc": 0.009517, "btc_libre": 0.005, "btc_slots": 0.004517}, 60_000.0)
+    assert txt is not None and "1,00 %" in txt and "llega a 0,0050 BTC" in txt
+
+
+@pytest.mark.parametrize("dia, avisa", [("2026-12-27", True), ("2026-12-20", False), ("2026-11-27", False)])
+def test_en_la_ultima_semana_del_trimestre_avisa_aunque_no_llegue_al_minimo(entorno, dia, avisa):
+    cli = ClienteSpot(transporte=entorno["ex"])
+    corrida = br.Corrida(entorno["cfg"], {}, None, cli, None, pd.Timestamp(f"{dia} 12:01", tz="UTC"))
+    sal = {"btc": 0.007, "btc_libre": 0.003, "btc_slots": 0.004}
+    txt = corrida.aviso_retiro(sal, 60_000.0)
+    assert (txt is not None) == avisa
+    if avisa:
+        assert "cierra el trimestre" in txt and "0,003000 BTC" in txt and "más que el 1,0 %" in txt

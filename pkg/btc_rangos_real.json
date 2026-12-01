@@ -20,5 +20,9 @@
   "comision": 0.001,
   "slippage": 0.0005,
   "min_orden_usdt": 15.0,
+  "_comentario_retiro": "Aviso por Telegram para pasar el holding a la wallet fría (01/12/2026): una vez por día desde hora_resumen_utc, cuando el BTC de holding en spot pasa de retiro_minimo_btc y la comisión de la red retiro_red es como mucho retiro_comision_max_pct del monto, o en la última semana del trimestre. El retiro lo hace el usuario a mano: la clave del bot no puede retirar.",
+  "retiro_minimo_btc": 0.005,
+  "retiro_comision_max_pct": 1.0,
+  "retiro_red": "BTC",
   "hora_resumen_utc": 12
 }

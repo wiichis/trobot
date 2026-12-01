@@ -69,6 +69,9 @@ Ninguna salida vende con pérdida. Lo que no sale antes del cierre mensual pasa 
 
 - La reinversión se reparte en partes iguales entre los 3 slots.
 - El BTC destinado a holding **se acumula en BingX** y se retira a la wallet fría solo al superar un umbral (0.005 BTC o cada trimestre, lo que ocurra primero).
+  - **Aviso (desde el 01/12/2026)**: el bot real avisa por Telegram (`btc_real_retiro`), una vez por día desde las 12 UTC, cuando el holding en spot llega a 0,005 BTC y la comisión de la red BTC es como mucho el 1 % del monto, o en la última semana del trimestre (del 25 en adelante de marzo, junio, septiembre y diciembre), aunque la comisión pase del 1 %. Config: `retiro_minimo_btc`, `retiro_comision_max_pct` y `retiro_red` en `pkg/btc_rangos_real.json`.
+  - **El retiro lo hace el usuario a mano** (la clave del bot no puede retirar), sólo el holding (el BTC libre, nunca el bloqueado en las ventas al TP) y lejos del minuto :01, entre el :10 y el :50.
+  - Después de un retiro, `holding_btc` del estado sigue contando lo retirado (es BTC del usuario, vale para comparar con el DCA): en BingX, el BTC libre es igual al holding menos lo retirado.
 
 ## 8. Costos simulados
 
@@ -76,7 +79,7 @@ Ninguna salida vende con pérdida. Lo que no sale antes del cierre mensual pasa 
 |---|---|
 | Comisión spot BingX | 0.1% por lado (maker y taker) |
 | Slippage | 0.05% por lado |
-| Retiro BTC a wallet fría | Comisión fija vigente en BingX (pendiente confirmar) |
+| Retiro BTC a wallet fría | 0,00005 BTC por la red BTC (BingX, 01/12/2026; la red BEP20 es BTC envuelto y no sirve para la wallet fría) |
 | P2P + transferencia de USDT | No se imputa al bot (la paga igual el DCA) |
 
 ## 9. Backtest
@@ -110,7 +113,7 @@ La estrategia se considera viable si, en el periodo completo del backtest:
 
 ## 12. Pendientes
 
-- [ ] Confirmar la comisión actual de retiro de BTC en BingX.
+- [x] Confirmar la comisión actual de retiro de BTC en BingX: 0,00005 BTC por la red BTC (01/12/2026, `capital/config/getall`).
 - [ ] Confirmar el monto mínimo de orden spot BTC/USDT en BingX.
 - [ ] Definir la fuente de la data histórica de 1h.
 - [ ] Confirmar si BingX permite subcuentas (para separar el Modo Acumulación).
