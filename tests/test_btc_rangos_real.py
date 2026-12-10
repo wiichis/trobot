@@ -879,5 +879,5 @@ def test_ciclo_en_curso_es_el_corte_sin_tocar_nada(entorno):
     txt = br.mensaje_resumen_md(entorno["cfg"], est, m, 41_000.0, 0.02, pd.DataFrame(), meses)
     assert "*Ciclo 2024-03 en curso* (desde 2024-03-03)" in txt
     limite = br.limite_pausa(entorno["cfg"], m.st["depositado"])
-    assert f"el freno pausa bajo {br._n(limite, 0)}" in txt
+    assert f"el freno pausa bajo {br._signo(limite, 0)}" in txt
     assert f"Acumulado si cortara hoy {br._signo(float(meses['neto'].sum()) + c['neto'])}" in txt

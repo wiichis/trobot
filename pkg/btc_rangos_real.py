@@ -590,7 +590,7 @@ def lineas_ciclo_en_curso(cfg: Dict, m: ml.MotorLotes, precio: float, meses: pd.
     limite = limite_pausa(cfg, m.st["depositado"])
     acum = previo + c["neto"]
     if limite is not None:
-        lineas.append(f"Acumulado si cortara hoy {_signo(acum)} USDT · el freno pausa bajo {_n(limite, 0)} "
+        lineas.append(f"Acumulado si cortara hoy {_signo(acum)} USDT · el freno pausa bajo {_signo(limite, 0)} "
                       f"({_n(cfg['pausa_si_neto_menor_pct_depositado'], 0)} % de {_n(m.st['depositado'], 0)} depositados)")
     return lineas
 
@@ -784,7 +784,7 @@ def run_btc_rangos_real(ahora: Optional[datetime] = None, cliente: Optional[Clie
         acumulado = float(meses["neto"].sum()) if len(meses) and "neto" in meses else 0.0
         limite = limite_pausa(cfg, m.st["depositado"])
         if nuevos_meses and limite is not None and acumulado < limite:
-            corrida.pausar(f"el neto acumulado ({_signo(acumulado)} USDT) quedó bajo el límite de {_n(limite, 0)} "
+            corrida.pausar(f"el neto acumulado ({_signo(acumulado)} USDT) quedó bajo el límite de {_signo(limite, 0)} "
                            f"({_n(cfg['pausa_si_neto_menor_pct_depositado'], 0)} % de "
                            f"{_n(m.st['depositado'], 0)} USDT depositados)")
             corrida.guardar()
