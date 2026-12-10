@@ -822,3 +822,62 @@ def test_en_la_ultima_semana_del_trimestre_avisa_aunque_no_llegue_al_minimo(ento
     assert (txt is not None) == avisa
     if avisa:
         assert "cierra el trimestre" in txt and "0,003000 BTC" in txt and "más que el 1,0 %" in txt
+
+
+def test_el_freno_es_un_porcentaje_de_lo_depositado():
+    assert CFG["pausa_si_neto_menor_pct_depositado"] == 25.0 and "pausa_si_neto_menor_usdt" not in CFG
+    # al corte del 03/12/2026 había 879,97 depositados (186,65 + 499,99 + 193,33): el −130,73 no pausa
+    assert br.limite_pausa(CFG, 879.97) == pytest.approx(-219.9925)
+    assert br.limite_pausa(CFG, 879.97) < -130.73 < -45
+    assert br.limite_pausa({}, 879.97) is None
+
+
+@pytest.mark.parametrize("pct", [0.0, 100.0])
+def test_el_corte_pausa_segun_lo_depositado(entorno, pct):
+    """Con 0 % pausa si el acumulado del corte es negativo; con 100 % no pausa nunca. El límite
+    sale de lo depositado al cortar, capital inicial incluido."""
+    cfg = dict(entorno["cfg"], pausa_si_neto_menor_pct_depositado=pct)
+    entorno["cfg_path"].write_text(json.dumps(cfg), encoding="utf-8")
+    full = serie()
+    k = int(np.searchsorted(full.index, pd.Timestamp("2024-02-26 00:00")))
+    reloj = Reloj(entorno, full, k)
+    reloj.correr()
+    while full.index[reloj.k + 1] <= pd.Timestamp("2024-03-03 00:00"):
+        reloj.avanzar()
+        reloj.correr()
+    est, m = motor(entorno)
+    mensual = pd.read_csv(entorno["dir"] / "mensual.csv")
+    assert len(mensual) == 1 and m.st["depositado"] == pytest.approx(CFG["capital"])
+    acum = float(mensual["neto"].sum())
+    assert bool(est.get("pausa")) == (acum < -pct / 100 * CFG["capital"])
+    if est.get("pausa"):
+        assert "depositados" in est["pausa"]["motivo"]
+
+
+def test_ciclo_en_curso_es_el_corte_sin_tocar_nada(entorno):
+    """La fila del ciclo en curso es la misma que el corte daría a ese precio, no cambia el motor,
+    y el resumen diario la muestra con el acumulado contra el freno."""
+    full = serie()
+    k = int(np.searchsorted(full.index, pd.Timestamp("2024-02-10 00:00"))) - 1
+    reloj = Reloj(entorno, full, k)
+    reloj.correr()
+    while full.index[reloj.k + 1] < pd.Timestamp("2024-03-08 00:00"):
+        reloj.avanzar()
+        for monto, _ in DEPOSITOS.get(full.index[reloj.k + 1], ()):
+            entorno["ex"].usdt += monto
+        reloj.correr()
+    est, m = motor(entorno)
+    assert m.n_cierres == 1 and m.ciclo == "2024-03"
+    antes = json.dumps(m.a_dict(), sort_keys=True)
+    c = m.ciclo_en_curso(41_000.0)
+    assert json.dumps(m.a_dict(), sort_keys=True) == antes
+    corte = m.corte_mensual(pd.Timestamp("2024-03-08"), 41_000.0)
+    for k_ in ("realizado", "atrapadas_costo", "latente", "neto", "depositado", "capital_inicio", "ciclo"):
+        assert c[k_] == corte[k_], k_
+    _, m = motor(entorno)
+    meses = pd.read_csv(entorno["dir"] / "mensual.csv")
+    txt = br.mensaje_resumen_md(entorno["cfg"], est, m, 41_000.0, 0.02, pd.DataFrame(), meses)
+    assert "*Ciclo 2024-03 en curso* (desde 2024-03-03)" in txt
+    limite = br.limite_pausa(entorno["cfg"], m.st["depositado"])
+    assert f"el freno pausa bajo {br._n(limite, 0)}" in txt
+    assert f"Acumulado si cortara hoy {br._signo(float(meses['neto'].sum()) + c['neto'])}" in txt

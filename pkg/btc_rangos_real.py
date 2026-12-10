@@ -45,8 +45,9 @@ por su clientOrderID si no se llegó a registrar.
 Falla cerrado:
 - Estado ilegible → no hace nada y avisa.
 - Una compra sin resolver, el USDT o el BTC de la cuenta por debajo de lo que el bot cree tener,
-  una comisión en un activo desconocido, o el neto acumulado bajo `pausa_si_neto_menor_usdt`
-  → PAUSA las compras (las ventas siguen) y avisa. La pausa la levanta una persona.
+  una comisión en un activo desconocido, o el neto acumulado de los cortes bajo
+  −`pausa_si_neto_menor_pct_depositado` % de todo lo depositado (capital inicial incluido), medido
+  en cada corte → PAUSA las compras (las ventas siguen) y avisa. La pausa la levanta una persona.
 
 Estado y registros en `archivos/btc_rangos/real/`: `estado.json`, `operaciones.csv`,
 `mensual.csv`, `depositos.csv`, `ordenes.csv` (cada orden con el libro al mandarla, para medir
@@ -97,6 +98,14 @@ class Pausa(Exception):
 
 def _cfg() -> Dict:
     return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+
+
+def limite_pausa(cfg: Dict, depositado: float) -> Optional[float]:
+    """Neto acumulado (USDT, negativo) bajo el cual el corte pausa las compras: un % de todo lo
+    depositado, para que el freno crezca con los depósitos (09/12/2026; antes, −45 USDT fijos).
+    Sin la clave en la config no hay freno."""
+    pct = cfg.get("pausa_si_neto_menor_pct_depositado")
+    return None if pct is None else -float(pct) / 100 * float(depositado)
 
 
 def _rutas() -> Dict[str, Path]:
@@ -559,9 +568,31 @@ def mensaje_resumen_md(cfg: Dict, est: Dict, m: ml.MotorLotes, precio: float, ra
         f"BTC con bot {_n(con_bot, 6)} · DCA puro {_n(m.bench_btc, 6)} ({_signo((con_bot / m.bench_btc - 1) * 100, 2)} %)"
         if m.bench_btc else f"BTC con bot {_n(con_bot, 6)}",
     ]
+    lineas += lineas_ciclo_en_curso(cfg, m, precio, meses, est["inicio"])
     if est.get("pausa"):
         lineas.append(f"⏸️ Compras en pausa desde {est['pausa']['desde'][:16]}: {est['pausa']['motivo']}")
     return "\n".join(lineas)
+
+
+def lineas_ciclo_en_curso(cfg: Dict, m: ml.MotorLotes, precio: float, meses: pd.DataFrame, inicio: str) -> List[str]:
+    """El neto del ciclo que todavía no cortó, con la misma cuenta que el corte del día 3, y cuánto
+    falta para el freno si el ciclo cerrara a este precio."""
+    c = m.ciclo_en_curso(precio)
+    desde = str(meses["cierre"].iloc[-1])[:10] if len(meses) and "cierre" in meses else inicio[:10]
+    previo = float(meses["neto"].sum()) if len(meses) and "neto" in meses else 0.0
+    cap = c["capital_inicio"]
+    pct = c["neto"] / cap * 100 if cap else 0.0
+    lineas = [
+        f"*Ciclo {c['ciclo']} en curso* (desde {desde}): realizado {_signo(c['realizado'])} · atrapadas "
+        f"−{_n(c['atrapadas_costo'])} · cambio de la latente {_signo(-(c['latente'] - m.corte_previo.get('latente', 0.0)))}"
+        f" → *neto {_signo(c['neto'])} USDT ({_signo(pct, 1)} %)*",
+    ]
+    limite = limite_pausa(cfg, m.st["depositado"])
+    acum = previo + c["neto"]
+    if limite is not None:
+        lineas.append(f"Acumulado si cortara hoy {_signo(acum)} USDT · el freno pausa bajo {_n(limite, 0)} "
+                      f"({_n(cfg['pausa_si_neto_menor_pct_depositado'], 0)} % de {_n(m.st['depositado'], 0)} depositados)")
+    return lineas
 
 
 # --- estado ---------------------------------------------------------------------------
@@ -751,9 +782,11 @@ def run_btc_rangos_real(ahora: Optional[datetime] = None, cliente: Optional[Clie
         corrida.guardar(final=True)
         meses = pd.read_csv(r["mes"]) if r["mes"].exists() else pd.DataFrame()
         acumulado = float(meses["neto"].sum()) if len(meses) and "neto" in meses else 0.0
-        limite = cfg.get("pausa_si_neto_menor_usdt")
-        if nuevos_meses and limite is not None and acumulado < float(limite):
-            corrida.pausar(f"el neto acumulado ({_signo(acumulado)} USDT) quedó bajo el límite de {_n(float(limite), 0)}")
+        limite = limite_pausa(cfg, m.st["depositado"])
+        if nuevos_meses and limite is not None and acumulado < limite:
+            corrida.pausar(f"el neto acumulado ({_signo(acumulado)} USDT) quedó bajo el límite de {_n(limite, 0)} "
+                           f"({_n(cfg['pausa_si_neto_menor_pct_depositado'], 0)} % de "
+                           f"{_n(m.st['depositado'], 0)} USDT depositados)")
             corrida.guardar()
 
         ops_eventos = [e for e in corrida.eventos if e["tipo"] != "cierre"]

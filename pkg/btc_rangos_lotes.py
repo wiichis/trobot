@@ -370,6 +370,17 @@ class MotorLotes(mm.Motor):
         """Fila contable del ciclo que termina (día 3). No opera. El neto del ciclo es la ganancia
         realizada − el costo de las atrapadas reemplazadas − el cambio en la pérdida latente; su
         % es sobre el capital del bot al empezar el ciclo (`capital_inicio`)."""
+        fila, acum = self._fila_ciclo(t, precio)
+        self.corte_previo = dict(acum, precio=precio)
+        self.n_cierres += 1
+        self.meses.append(fila)
+        return fila
+
+    def ciclo_en_curso(self, precio: float) -> Dict:
+        """La fila que daría el corte si el ciclo terminara ahora, a `precio`. No cambia nada."""
+        return self._fila_ciclo(None, precio)[0]
+
+    def _fila_ciclo(self, t: Optional[pd.Timestamp], precio: float):
         acum = {k: self.st[k] for k in ("realizado", "atrapadas_costo", "n_atrapadas", "depositado", "ventas",
                                         "entradas", "reemplazos_deposito", "reemplazos_4")}
         acum["latente"] = self.latente(precio)
@@ -383,10 +394,7 @@ class MotorLotes(mm.Motor):
                      "capital_bot": acum["capital_bot"], "holding_btc": self.holding_btc,
                      "bench_btc": self.bench_btc, "patrimonio_btc": self.patrimonio_btc(precio),
                      "atrapados_abiertos": sum(self.atrapado)})
-        self.corte_previo = dict(acum, precio=precio)
-        self.n_cierres += 1
-        self.meses.append(fila)
-        return fila
+        return fila, acum
 
     # --- estado ---------------------------------------------------------------------
     def a_dict(self) -> Dict:
@@ -625,13 +633,13 @@ class MotorAB(MotorLotes):
                 + sum(x["usdt"] for e in self.esp for x in e) + self.pend_holding + self.reserva
                 + sum(r[0] for r in self.reserva_filtro))
 
-    def corte_mensual(self, t: pd.Timestamp, precio: float) -> Dict:
+    def _fila_ciclo(self, t: Optional[pd.Timestamp], precio: float):
         st = self.st
         guardado = st["reemplazos_deposito"], st["reemplazos_4"]
         st["reemplazos_deposito"] += st["reemplazos_grupo_barato"]
         st["reemplazos_4"] += st["reemplazos_grupo"]
         try:
-            return super().corte_mensual(t, precio)
+            return super()._fila_ciclo(t, precio)
         finally:
             st["reemplazos_deposito"], st["reemplazos_4"] = guardado
 
