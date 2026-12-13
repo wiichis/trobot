@@ -399,11 +399,13 @@ class Corrida:
             return []
         if c is None:
             return []
-        linea = (f"· Costo promedio: *{_n(c['precio'], 0)} USDT/BTC*, con las comisiones de BingX "
-                 f"({_n(c['comision'] * min(monto / c['btc'], 1.0))} USDT) ya incluidas")
+        linea = (f"· El bot pagó *{_n(monto * c['precio'])} USDT* por este BTC: {_n(c['precio'], 0)} USDT/BTC "
+                 "promedio")
         if 0 < comision_red < monto:
-            linea += f"; {_n(c['precio'] * monto / (monto - comision_red), 0)} por BTC recibido"
-        lineas = [linea + "."]
+            linea += f", {_n(c['precio'] * monto / (monto - comision_red), 0)} por BTC recibido"
+        lineas = [linea + ".",
+                  f"· Las comisiones de BingX ({_n(c['comision'] * min(monto / c['btc'], 1.0))} USDT) ya están "
+                  "incluidas."]
         if abs(c["usdt_ordenes"] - c["usdt"]) > TOLERANCIA_USDT:
             lineas.append(f"⚠️ El costo según las órdenes ({_n(c['usdt_ordenes'])} USDT) no cuadra con el del "
                           f"bot ({_n(c['usdt'])}).")

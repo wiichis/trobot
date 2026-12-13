@@ -939,8 +939,8 @@ def test_el_aviso_de_retiro_es_corto_y_trae_el_costo_promedio(entorno, monkeypat
         "*Dinero real.* 🧊 *Pasa 0,002498 BTC a la wallet fría* (red BTC).",
         "· Llegan 0,002448 BTC: BingX cobra 0,00005000 BTC de comisión (2,00 %).",
         "· Retíralo entre el :10 y el :50. Los 0,002000 BTC de las ventas al TP no se tocan.",
-        "· Costo promedio: *58.056 USDT/BTC*, con las comisiones de BingX (0,14 USDT) ya incluidas; "
-        "59.242 por BTC recibido."]
+        "· El bot pagó *145,03 USDT* por este BTC: 58.056 USDT/BTC promedio, 59.242 por BTC recibido.",
+        "· Las comisiones de BingX (0,14 USDT) ya están incluidas."]
 
 
 def test_el_aviso_marca_cuando_las_ordenes_no_cuadran_y_sale_sin_ordenes(entorno, monkeypatch, tmp_path):
@@ -948,4 +948,4 @@ def test_el_aviso_marca_cuando_las_ordenes_no_cuadran_y_sale_sin_ordenes(entorno
     txt = _aviso(entorno, _motor_holding(base=200.0), monkeypatch, tmp_path, _ordenes_holding())
     assert "no cuadra" in txt
     txt = _aviso(entorno, _motor_holding(), monkeypatch, tmp_path / "x", None)   # sin ordenes.csv
-    assert "Costo promedio: *58.056 USDT/BTC*" in txt and "no cuadra" in txt
+    assert "pagó *145,03 USDT*" in txt and "no cuadra" in txt
