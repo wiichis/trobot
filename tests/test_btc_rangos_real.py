@@ -810,7 +810,7 @@ def test_con_el_minimo_justo_la_comision_de_1_por_ciento_avisa(entorno):
     corrida = br.Corrida(entorno["cfg"], {}, None, ClienteSpot(transporte=entorno["ex"]), None,
                          pd.Timestamp("2026-12-05 12:01", tz="UTC"))
     txt = corrida.aviso_retiro({"btc": 0.009517, "btc_libre": 0.005, "btc_slots": 0.004517}, 60_000.0)
-    assert txt is not None and "1,00 %" in txt and "llega a 0,0050 BTC" in txt
+    assert txt is not None and "(1,00 %)" in txt and "Pasa 0,005000 BTC" in txt
 
 
 @pytest.mark.parametrize("dia, avisa", [("2026-12-27", True), ("2026-12-20", False), ("2026-11-27", False)])
@@ -821,7 +821,7 @@ def test_en_la_ultima_semana_del_trimestre_avisa_aunque_no_llegue_al_minimo(ento
     txt = corrida.aviso_retiro(sal, 60_000.0)
     assert (txt is not None) == avisa
     if avisa:
-        assert "cierra el trimestre" in txt and "0,003000 BTC" in txt and "más que el 1,0 %" in txt
+        assert "cierra el trimestre" in txt and "Pasa 0,003000 BTC" in txt and "más que el 1,0 %" in txt
 
 
 def test_el_freno_es_un_porcentaje_de_lo_depositado():
@@ -913,14 +913,6 @@ def _motor_holding(btc=0.002498, gastado=25.025, base=120.0):
     return SimpleNamespace(holding_btc=btc, st={"holding_gastado": gastado, "base_atrapadas": base})
 
 
-def test_comisiones_de_bingx_cuentan_cada_orden_una_vez(tmp_path):
-    com = br.comisiones_bingx(_ordenes_holding(tmp_path))
-    # compras: 1e-6×70.000 + 2e-6×60.000 (consultada dos veces) + 0,025 USDT; ventas: 0,071
-    assert com["compras"] == pytest.approx(0.07 + 0.12 + 0.025)
-    assert com["ventas"] == pytest.approx(0.071)
-    assert br.comisiones_bingx(pd.DataFrame())["total"] == 0.0
-
-
 def test_costo_del_holding_sale_del_motor_y_cuadra_con_las_ordenes(tmp_path):
     c = br.costo_holding(_motor_holding(), _ordenes_holding(tmp_path))
     assert c["usdt"] == pytest.approx(145.025)
@@ -940,18 +932,15 @@ def _aviso(entorno, m, monkeypatch, tmp_path, ordenes):
     return corrida.aviso_retiro({"btc": 0.004498, "btc_libre": 0.002498, "btc_slots": 0.002}, 40_000.0)
 
 
-def test_el_aviso_de_retiro_trae_el_costo_promedio_y_las_comisiones(entorno, monkeypatch, tmp_path):
+def test_el_aviso_de_retiro_es_corto_y_trae_el_costo_promedio(entorno, monkeypatch, tmp_path):
     entorno["cfg"].update(retiro_minimo_btc=0.002, retiro_comision_max_pct=5.0)   # 0,00005 es el 2 %
     txt = _aviso(entorno, _motor_holding(), monkeypatch, tmp_path, _ordenes_holding())
-    assert txt.startswith("*Dinero real.* 🧊 *Pasa 0,002498 BTC a la wallet fría.*")
-    assert "retira *0,002498 BTC* de spot" in txt and "llegan *0,002448 BTC*" in txt and "~2,00 USDT" in txt
-    assert "los 0,002000 BTC restantes están bloqueados" in txt
-    assert "Precio promedio: *58.056 USDT por BTC* (hoy 40.000, −31,1 %)" in txt
-    assert "comisiones de compra (0,14 USDT): no las sumes" in txt
-    assert "USDT puestos: 145,03 (= 0,002498 BTC × 58.056); hoy valen 99,92 (−45,11 USDT)" in txt
-    assert "con la comisión del retiro: 59.242 USDT" in txt
-    assert "desde el inicio del bot: 0,29 USDT (compras 0,21 · ventas 0,07)" in txt
-    assert "no cuadra" not in txt
+    assert txt.splitlines() == [
+        "*Dinero real.* 🧊 *Pasa 0,002498 BTC a la wallet fría* (red BTC).",
+        "· Llegan 0,002448 BTC: BingX cobra 0,00005000 BTC de comisión (2,00 %).",
+        "· Retíralo entre el :10 y el :50. Los 0,002000 BTC de las ventas al TP no se tocan.",
+        "· Costo promedio: *58.056 USDT/BTC*, con las comisiones de BingX (0,14 USDT) ya incluidas; "
+        "59.242 por BTC recibido."]
 
 
 def test_el_aviso_marca_cuando_las_ordenes_no_cuadran_y_sale_sin_ordenes(entorno, monkeypatch, tmp_path):
@@ -959,4 +948,4 @@ def test_el_aviso_marca_cuando_las_ordenes_no_cuadran_y_sale_sin_ordenes(entorno
     txt = _aviso(entorno, _motor_holding(base=200.0), monkeypatch, tmp_path, _ordenes_holding())
     assert "no cuadra" in txt
     txt = _aviso(entorno, _motor_holding(), monkeypatch, tmp_path / "x", None)   # sin ordenes.csv
-    assert "Precio promedio" in txt and "desde el inicio del bot: 0,00 USDT" in txt
+    assert "Costo promedio: *58.056 USDT/BTC*" in txt and "no cuadra" in txt
