@@ -943,9 +943,13 @@ def _aviso(entorno, m, monkeypatch, tmp_path, ordenes):
 def test_el_aviso_de_retiro_trae_el_costo_promedio_y_las_comisiones(entorno, monkeypatch, tmp_path):
     entorno["cfg"].update(retiro_minimo_btc=0.002, retiro_comision_max_pct=5.0)   # 0,00005 es el 2 %
     txt = _aviso(entorno, _motor_holding(), monkeypatch, tmp_path, _ordenes_holding())
-    assert "Precio promedio: 58.056 USDT por BTC (hoy 40.000, −31,1 %)" in txt
+    assert txt.startswith("*Dinero real.* 🧊 *Pasa 0,002498 BTC a la wallet fría.*")
+    assert "retira *0,002498 BTC* de spot" in txt and "llegan *0,002448 BTC*" in txt and "~2,00 USDT" in txt
+    assert "los 0,002000 BTC restantes están bloqueados" in txt
+    assert "Precio promedio: *58.056 USDT por BTC* (hoy 40.000, −31,1 %)" in txt
+    assert "comisiones de compra (0,14 USDT): no las sumes" in txt
     assert "USDT puestos: 145,03 (= 0,002498 BTC × 58.056); hoy valen 99,92 (−45,11 USDT)" in txt
-    assert "al comprarlo: 0,14 USDT" in txt and "~2,00 USDT" in txt
+    assert "con la comisión del retiro: 59.242 USDT" in txt
     assert "desde el inicio del bot: 0,29 USDT (compras 0,21 · ventas 0,07)" in txt
     assert "no cuadra" not in txt
 

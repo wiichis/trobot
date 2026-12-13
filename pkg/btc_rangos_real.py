@@ -388,19 +388,24 @@ class Corrida:
             return None
         monto = math.floor(disponible * 1e6) / 1e6
         if por_monto:
-            motivo = f"llega a {_n(float(minimo), 4)} BTC y la comisión es de {_n(pct, 2)} %"
+            motivo = f"el holding en spot llega a {_n(float(minimo), 4)} BTC y la comisión es de {_n(pct, 2)} %"
         else:
             motivo = (f"cierra el trimestre. La comisión es de {_n(pct, 2)} % del monto"
                       f"{' (más que el ' + _n(max_pct, 1) + ' % de la regla)' if pct > max_pct else ''}")
-        return (f"{MARCA} *Puedes pasar el holding a la wallet fría*: {motivo}.\n"
-                f"Hay {_n(monto, 6)} BTC de holding en spot (~{_n(monto * precio, 0)} USDT). Comisión de "
-                f"retiro por la red {nombre_red}: {_n(red['comision'], 8)} BTC "
-                f"(~{_n(red['comision'] * precio)} USDT).\n"
-                f"{self._costo_retiro_md(monto, precio)}"
-                f"Retíralo a mano desde la app, hasta {_n(monto, 6)} BTC, entre el :10 y el :50 de la hora. "
-                "El BTC bloqueado en las ventas al TP es de los slots: no se toca.")
+        llegan = monto - red["comision"]
+        bloqueado = sal["btc_slots"]
+        return (f"{MARCA} 🧊 *Pasa {_n(monto, 6)} BTC a la wallet fría.*\n"
+                f"Por qué: {motivo}.\n\n"
+                "*Qué hacer:*\n"
+                f"1. En la app de BingX, retira *{_n(monto, 6)} BTC* de spot por la red {nombre_red}, "
+                "entre el :10 y el :50 de la hora.\n"
+                f"2. BingX cobra {_n(red['comision'], 8)} BTC (~{_n(red['comision'] * precio)} USDT) de comisión: "
+                f"a la wallet llegan *{_n(llegan, 6)} BTC*.\n"
+                f"3. No retires más: los {_n(bloqueado, 6)} BTC restantes están bloqueados en las ventas al TP "
+                "y son de los slots.\n"
+                f"{self._costo_retiro_md(monto, precio, red['comision'])}").rstrip()
 
-    def _costo_retiro_md(self, monto: float, precio: float) -> str:
+    def _costo_retiro_md(self, monto: float, precio: float, comision_red: float = 0.0) -> str:
         """Lo que costó el BTC que se retira y las comisiones pagadas en BingX. Si no se puede
         armar, el aviso sale igual, sin esta parte."""
         if self.m is None:
@@ -410,23 +415,27 @@ class Corrida:
             ordenes = pd.read_csv(f, dtype={"order_id": str}) if f.exists() else pd.DataFrame()
             c = costo_holding(self.m, ordenes)
             com = comisiones_bingx(ordenes)
-            return self._costo_lineas(c, com, monto, precio)
+            return self._costo_lineas(c, com, monto, precio, comision_red)
         except Exception as exc:
             log.warning("btc_rangos_real: no se pudo calcular el costo del holding: %s", exc)
             return ""
 
     @staticmethod
-    def _costo_lineas(c: Optional[Dict[str, float]], com: Dict[str, float], monto: float, precio: float) -> str:
-        lineas = ["", "*Costo de lo que retiras* (promedio de todo el holding):"]
+    def _costo_lineas(c: Optional[Dict[str, float]], com: Dict[str, float], monto: float, precio: float,
+                      comision_red: float = 0.0) -> str:
+        lineas = ["", "*Costo* (promedio de todo el holding):"]
         if c is not None:
             parte = min(monto / c["btc"], 1.0)
             usdt, hoy = monto * c["precio"], monto * precio
             lineas += [
-                f"· Precio promedio: {_n(c['precio'], 0)} USDT por BTC (hoy {_n(precio, 0)}, "
-                f"{_signo((precio / c['precio'] - 1) * 100, 1)} %)",
+                f"· Precio promedio: *{_n(c['precio'], 0)} USDT por BTC* (hoy {_n(precio, 0)}, "
+                f"{_signo((precio / c['precio'] - 1) * 100, 1)} %). Ya incluye las comisiones de compra "
+                f"({_n(c['comision'] * parte)} USDT): no las sumes.",
                 f"· USDT puestos: {_n(usdt)} (= {_n(monto, 6)} BTC × {_n(c['precio'], 0)}); hoy valen "
-                f"{_n(hoy)} ({_signo(hoy - usdt)} USDT)",
-                f"· Comisiones de BingX al comprarlo: {_n(c['comision'] * parte)} USDT, ya dentro del costo"]
+                f"{_n(hoy)} ({_signo(hoy - usdt)} USDT)."]
+            if 0 < comision_red < monto:
+                lineas.append(f"· Por BTC que llega a la wallet, con la comisión del retiro: "
+                              f"{_n(usdt / (monto - comision_red), 0)} USDT.")
             if abs(c["usdt_ordenes"] - c["usdt"]) > TOLERANCIA_USDT:
                 lineas.append(f"⚠️ El costo según las órdenes ({_n(c['usdt_ordenes'])} USDT) no cuadra con el del "
                               f"bot ({_n(c['usdt'])}): la comisión de arriba puede quedar corta.")
