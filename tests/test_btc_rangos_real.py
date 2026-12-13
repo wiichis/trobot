@@ -881,3 +881,78 @@ def test_ciclo_en_curso_es_el_corte_sin_tocar_nada(entorno):
     limite = br.limite_pausa(entorno["cfg"], m.st["depositado"])
     assert f"el freno pausa bajo {br._signo(limite, 0)}" in txt
     assert f"Acumulado si cortara hoy {br._signo(float(meses['neto'].sum()) + c['neto'])}" in txt
+
+
+# --- costo del holding en el aviso de retiro (13/12/2026) ----------------------------------------
+_COLS = ["ts", "slot", "motivo", "order_id", "side", "ejecutado", "quote", "precio_medio", "fee", "fee_asset"]
+
+
+def _ordenes_holding(tmp_path=None):
+    """Como en `ordenes.csv` de prod: la compra del slot 2 consultada dos veces, una compra vieja del
+    slot 2 que se vendió al TP, el atrapado que se libera con su venta cancelada y una compra de
+    holding (slot 0) con la comisión en USDT."""
+    filas = [
+        ("2026-11-01T01:01", 2, "compra", "10", "BUY", 0.001, 70.0, 70_000.0, 1e-6, "BTC"),
+        ("2026-11-02T01:01", 2, "tp_lleno", "11", "SELL", 0.000999, 71.0, 71_071.0, 0.071, "USDT"),
+        ("2026-11-03T01:01", 2, "compra", "12", "BUY", 0.002, 120.0, 60_000.0, 2e-6, "BTC"),
+        ("2026-11-03T01:01", 2, "compra_recuperada", "12", "BUY", 0.002, 120.0, 60_000.0, 2e-6, "BTC"),
+        ("2026-11-03T01:01", 2, "tp_colocada", "13", "SELL", 0.0, 0.0, 0.0, float("nan"), ""),
+        ("2026-11-20T01:01", 2, "reemplazo_atrapado", "13", "SELL", 0.0, 0.0, 0.0, 0.0, "USDT"),
+        ("2026-11-21T01:01", 0, "holding", "14", "BUY", 0.0005, 25.0, 50_000.0, 0.025, "USDT"),
+    ]
+    df = pd.DataFrame(filas, columns=_COLS)
+    if tmp_path is not None:   # el ciclo guardar → leer, con los ids como texto
+        f = tmp_path / "ordenes.csv"
+        df.to_csv(f, index=False)
+        df = pd.read_csv(f, dtype={"order_id": str})
+    return df
+
+
+def _motor_holding(btc=0.002498, gastado=25.025, base=120.0):
+    from types import SimpleNamespace
+    return SimpleNamespace(holding_btc=btc, st={"holding_gastado": gastado, "base_atrapadas": base})
+
+
+def test_comisiones_de_bingx_cuentan_cada_orden_una_vez(tmp_path):
+    com = br.comisiones_bingx(_ordenes_holding(tmp_path))
+    # compras: 1e-6×70.000 + 2e-6×60.000 (consultada dos veces) + 0,025 USDT; ventas: 0,071
+    assert com["compras"] == pytest.approx(0.07 + 0.12 + 0.025)
+    assert com["ventas"] == pytest.approx(0.071)
+    assert br.comisiones_bingx(pd.DataFrame())["total"] == 0.0
+
+
+def test_costo_del_holding_sale_del_motor_y_cuadra_con_las_ordenes(tmp_path):
+    c = br.costo_holding(_motor_holding(), _ordenes_holding(tmp_path))
+    assert c["usdt"] == pytest.approx(145.025)
+    assert c["precio"] == pytest.approx(145.025 / 0.002498)
+    # sólo la compra del atrapado (la última del slot 2 antes del reemplazo) y la de holding
+    assert c["comision"] == pytest.approx(0.12 + 0.025)
+    assert c["usdt_ordenes"] == pytest.approx(c["usdt"])
+    assert br.costo_holding(_motor_holding(btc=0.0), _ordenes_holding()) is None
+
+
+def _aviso(entorno, m, monkeypatch, tmp_path, ordenes):
+    monkeypatch.setattr(br, "OUT_DIR", tmp_path)
+    if ordenes is not None:
+        ordenes.to_csv(tmp_path / "ordenes.csv", index=False)
+    corrida = br.Corrida(entorno["cfg"], {}, m, ClienteSpot(transporte=entorno["ex"]), None,
+                         pd.Timestamp("2026-12-05 12:01", tz="UTC"))
+    return corrida.aviso_retiro({"btc": 0.004498, "btc_libre": 0.002498, "btc_slots": 0.002}, 40_000.0)
+
+
+def test_el_aviso_de_retiro_trae_el_costo_promedio_y_las_comisiones(entorno, monkeypatch, tmp_path):
+    entorno["cfg"].update(retiro_minimo_btc=0.002, retiro_comision_max_pct=5.0)   # 0,00005 es el 2 %
+    txt = _aviso(entorno, _motor_holding(), monkeypatch, tmp_path, _ordenes_holding())
+    assert "Precio promedio: 58.056 USDT por BTC (hoy 40.000, −31,1 %)" in txt
+    assert "USDT puestos: 145,03 (= 0,002498 BTC × 58.056); hoy valen 99,92 (−45,11 USDT)" in txt
+    assert "al comprarlo: 0,14 USDT" in txt and "~2,00 USDT" in txt
+    assert "desde el inicio del bot: 0,29 USDT (compras 0,21 · ventas 0,07)" in txt
+    assert "no cuadra" not in txt
+
+
+def test_el_aviso_marca_cuando_las_ordenes_no_cuadran_y_sale_sin_ordenes(entorno, monkeypatch, tmp_path):
+    entorno["cfg"].update(retiro_minimo_btc=0.002, retiro_comision_max_pct=5.0)
+    txt = _aviso(entorno, _motor_holding(base=200.0), monkeypatch, tmp_path, _ordenes_holding())
+    assert "no cuadra" in txt
+    txt = _aviso(entorno, _motor_holding(), monkeypatch, tmp_path / "x", None)   # sin ordenes.csv
+    assert "Precio promedio" in txt and "desde el inicio del bot: 0,00 USDT" in txt

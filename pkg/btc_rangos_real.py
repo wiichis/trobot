@@ -108,6 +108,54 @@ def limite_pausa(cfg: Dict, depositado: float) -> Optional[float]:
     return None if pct is None else -float(pct) / 100 * float(depositado)
 
 
+def _fee_a_usdt(r) -> float:
+    fee = float(r["fee"]) if pd.notna(r["fee"]) else 0.0
+    return fee * float(r["precio_medio"]) if r["fee_asset"] == "BTC" else fee
+
+
+def comisiones_bingx(ordenes: pd.DataFrame) -> Dict[str, float]:
+    """Comisiones de trading pagadas en BingX desde el inicio (USDT; las de BTC al precio del fill),
+    de `ordenes.csv`. Una orden aparece una vez por cada vez que se consultó: vale su último estado."""
+    if ordenes.empty:
+        return {"compras": 0.0, "ventas": 0.0, "total": 0.0}
+    u = (ordenes.assign(order_id=ordenes["order_id"].astype(str)).sort_values("ts", kind="stable")
+         .groupby("order_id", sort=False).tail(1))
+    fee = u.apply(_fee_a_usdt, axis=1) if len(u) else pd.Series(dtype=float)
+    compras, ventas = float(fee[u["side"] == "BUY"].sum()), float(fee[u["side"] == "SELL"].sum())
+    return {"compras": compras, "ventas": ventas, "total": compras + ventas}
+
+
+def costo_holding(m: ml.MotorLotes, ordenes: pd.DataFrame) -> Optional[Dict[str, float]]:
+    """Costo del holding (13/12/2026, para el aviso de retiro), por costo promedio:
+    - `usdt`: lo que el bot gastó en él, según el motor: compras de holding + el costo de cada
+      atrapado que pasó a holding (`holding_gastado` + `base_atrapadas`), comisiones incluidas;
+    - `precio`: `usdt` / `holding_btc` (lo ya retirado sigue en `holding_btc`, así que el promedio
+      es el de todo el BTC que el bot mandó a holding);
+    - `comision`: las comisiones de BingX de esas compras, de `ordenes.csv` (las compras con slot 0
+      son de holding; cada `reemplazo_atrapado` apunta a la última compra de su slot);
+    - `usdt_ordenes`: el mismo costo armado desde `ordenes.csv`, para contrastar con el del motor.
+    Sin holding, o con sólo el polvo de las compras (BTC bajo el step, sin costo propio): None."""
+    btc = float(m.holding_btc)
+    usdt = float(m.st.get("holding_gastado", 0.0)) + float(m.st.get("base_atrapadas", 0.0))
+    if btc <= 1e-8 or usdt <= 0:
+        return None
+    comision = usdt_ordenes = 0.0
+    if not ordenes.empty:
+        o = ordenes.assign(order_id=ordenes["order_id"].astype(str)).sort_values("ts", kind="stable")
+        u = o.groupby("order_id", sort=False).tail(1)
+        compras = u[(u["side"] == "BUY") & (u["ejecutado"].astype(float) > 0)]
+        fuentes = [r for _, r in compras[compras["slot"].astype(int) == 0].iterrows()]
+        for _, r in o[o["motivo"] == "reemplazo_atrapado"].iterrows():
+            previas = compras[(compras["slot"].astype(int) == int(r["slot"])) & (compras["ts"] < r["ts"])]
+            if len(previas):
+                fuentes.append(previas.iloc[-1])
+        for r in fuentes:
+            fee = _fee_a_usdt(r)
+            comision += fee
+            usdt_ordenes += float(r["quote"]) + (fee if r["fee_asset"] != "BTC" else 0.0)
+    return {"btc": btc, "usdt": usdt, "precio": usdt / btc, "comision": comision, "usdt_ordenes": usdt_ordenes}
+
+
 def _rutas() -> Dict[str, Path]:
     return {k: OUT_DIR / f for k, f in (("estado", "estado.json"), ("ops", "operaciones.csv"),
                                          ("mes", "mensual.csv"), ("ordenes", "ordenes.csv"), ("eq", "equity.csv"),
@@ -346,9 +394,48 @@ class Corrida:
                       f"{' (más que el ' + _n(max_pct, 1) + ' % de la regla)' if pct > max_pct else ''}")
         return (f"{MARCA} *Puedes pasar el holding a la wallet fría*: {motivo}.\n"
                 f"Hay {_n(monto, 6)} BTC de holding en spot (~{_n(monto * precio, 0)} USDT). Comisión de "
-                f"retiro por la red {nombre_red}: {_n(red['comision'], 8)} BTC.\n"
+                f"retiro por la red {nombre_red}: {_n(red['comision'], 8)} BTC "
+                f"(~{_n(red['comision'] * precio)} USDT).\n"
+                f"{self._costo_retiro_md(monto, precio)}"
                 f"Retíralo a mano desde la app, hasta {_n(monto, 6)} BTC, entre el :10 y el :50 de la hora. "
                 "El BTC bloqueado en las ventas al TP es de los slots: no se toca.")
+
+    def _costo_retiro_md(self, monto: float, precio: float) -> str:
+        """Lo que costó el BTC que se retira y las comisiones pagadas en BingX. Si no se puede
+        armar, el aviso sale igual, sin esta parte."""
+        if self.m is None:
+            return ""
+        try:
+            f = _rutas()["ordenes"]
+            ordenes = pd.read_csv(f, dtype={"order_id": str}) if f.exists() else pd.DataFrame()
+            c = costo_holding(self.m, ordenes)
+            com = comisiones_bingx(ordenes)
+            return self._costo_lineas(c, com, monto, precio)
+        except Exception as exc:
+            log.warning("btc_rangos_real: no se pudo calcular el costo del holding: %s", exc)
+            return ""
+
+    @staticmethod
+    def _costo_lineas(c: Optional[Dict[str, float]], com: Dict[str, float], monto: float, precio: float) -> str:
+        lineas = ["", "*Costo de lo que retiras* (promedio de todo el holding):"]
+        if c is not None:
+            parte = min(monto / c["btc"], 1.0)
+            usdt, hoy = monto * c["precio"], monto * precio
+            lineas += [
+                f"· Precio promedio: {_n(c['precio'], 0)} USDT por BTC (hoy {_n(precio, 0)}, "
+                f"{_signo((precio / c['precio'] - 1) * 100, 1)} %)",
+                f"· USDT puestos: {_n(usdt)} (= {_n(monto, 6)} BTC × {_n(c['precio'], 0)}); hoy valen "
+                f"{_n(hoy)} ({_signo(hoy - usdt)} USDT)",
+                f"· Comisiones de BingX al comprarlo: {_n(c['comision'] * parte)} USDT, ya dentro del costo"]
+            if abs(c["usdt_ordenes"] - c["usdt"]) > TOLERANCIA_USDT:
+                lineas.append(f"⚠️ El costo según las órdenes ({_n(c['usdt_ordenes'])} USDT) no cuadra con el del "
+                              f"bot ({_n(c['usdt'])}): la comisión de arriba puede quedar corta.")
+        else:
+            lineas.append("· El bot no tiene costo registrado para este BTC: no salió de sus compras de holding "
+                          "ni de sus atrapados.")
+        lineas.append(f"Comisiones de BingX desde el inicio del bot: {_n(com['total'])} USDT "
+                      f"(compras {_n(com['compras'])} · ventas {_n(com['ventas'])}).")
+        return "\n".join(lineas) + "\n\n"
 
     def corte_mensual(self, t_ejec: pd.Timestamp) -> None:
         """Día 3: sólo contabilidad. El ciclo se marca antes de guardar: un error después no lo repite."""
